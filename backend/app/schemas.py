@@ -67,6 +67,28 @@ class LcVerifyStartRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
 
 
+class CreateDuelRequest(BaseModel):
+    opponent_username: str | None = None
+    is_open: bool = False
+    platform: str = "codeforces"  # codeforces, leetcode, mix
+    problem_count: int = 1
+    cf_count: int = 0
+    lc_count: int = 0
+    cf_min_rating: int | None = None
+    cf_max_rating: int | None = None
+    cf_increasing_difficulty: bool = False
+    cf_min_year: int | None = None
+    lc_difficulties: list[str] = Field(default_factory=list)
+    include_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list)
+    duration_minutes: int
+    is_rated: bool = True
+
+
+class RerollRequest(BaseModel):
+    duel_problem_id: int
+
+
 class PublicUserOut(BaseModel):
     """Public user representation — NEVER includes email or password_hash."""
 

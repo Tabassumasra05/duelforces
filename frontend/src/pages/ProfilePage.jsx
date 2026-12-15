@@ -1,9 +1,10 @@
 // Public student profile page (/u/:username): avatar, CF verification & stats, duel stats, H2H, badges.
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
+import ChallengeForm from "../components/ChallengeForm";
 import RatingGraph from "../components/RatingGraph";
 import { useAuth } from "../context/AuthContext";
 import { formatAcademicYear } from "../utils/iiita";
@@ -22,7 +23,8 @@ function getCfRankColor(rank) {
 
 export default function ProfilePage() {
   const { username } = useParams();
-  const { refreshMe } = useAuth();
+  const navigate = useNavigate();
+  const { user: viewerUser, refreshMe } = useAuth();
 
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -48,6 +50,7 @@ export default function ProfilePage() {
   // Report modal/form state
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("");
+  const [challengeOpen, setChallengeOpen] = useState(false);
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -332,15 +335,32 @@ export default function ProfilePage() {
               )}
             </>
           ) : (
-            <button
-              onClick={() => setReportOpen((o) => !o)}
-              className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-            >
-              Report User
-            </button>
+            <>
+              <button
+                onClick={() => setChallengeOpen((o) => !o)}
+                className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              >
+                Challenge
+              </button>
+              <button
+                onClick={() => setReportOpen((o) => !o)}
+                className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+              >
+                Report User
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {challengeOpen && !is_own_profile && (
+        <ChallengeForm
+          initialOpponent={user.username}
+          opponentCfRating={codeforces?.rating || null}
+          onCreated={(d) => navigate(`/duels/${d.id}`)}
+          onCancel={() => setChallengeOpen(false)}
+        />
+      )}
 
       {/* Report user form */}
       {reportOpen && !is_own_profile && (
@@ -801,12 +821,16 @@ export default function ProfilePage() {
         ) : (
           <div className="space-y-2 text-xs">
             {filteredHistory.map((d) => (
-              <div key={d.duel_id} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <Link
+                key={d.duel_id}
+                to={`/duels/${d.duel_id}`}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 hover:border-sky-500/40"
+              >
                 <span>
                   vs @{d.opponent_username} ({d.platform})
                 </span>
                 <span className="font-semibold uppercase text-sky-400">{d.outcome}</span>
-              </div>
+              </Link>
             ))}
           </div>
         )}

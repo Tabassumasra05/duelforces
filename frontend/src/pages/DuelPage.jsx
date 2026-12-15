@@ -1,0 +1,441 @@
+// Live 1v1 Duel page: pending invite, READY_CHECK + LC re-roll, active polling (10s), spectate, and results.
+
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api } from "../api/client";
+import Avatar from "../components/Avatar";
+import { useAuth } from "../context/AuthContext";
+import { formatIST, parseUtcDate } from "../utils/time";
+
+function formatMmSs(totalSeconds) {
+  if (totalSeconds === null || totalSeconds === undefined) return "—";
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+export default function DuelPage() {
+  const { duelId } = useParams();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const [duel, setDuel] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [actionErr, setActionErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now());
+
+  const loadDuel = useCallback(async () => {
+    try {
+      const data = await api.get(`/api/duels/${duelId}`);
+      setDuel(data);
+      setError("");
+    } catch (err) {
+      setError(err.message || "Could not load duel.");
+    } finally {
+      setLoading(false);
+    }
+  }, [duelId]);
+
+  useEffect(() => {
+    loadDuel();
+  }, [loadDuel]);
+
+  // Poll backend every 10 seconds during READY_CHECK or ACTIVE duels.
+  useEffect(() => {
+    if (!duel || (duel.status !== "ready_check" && duel.status !== "active")) return;
+    const interval = setInterval(loadDuel, 10000);
+    return () => clearInterval(interval);
+  }, [duel, loadDuel]);
+
+  // Smooth 1-second local countdown tick.
+  useEffect(() => {
+    if (!duel || (duel.status !== "ready_check" && duel.status !== "active" && duel.status !== "pending")) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [duel]);
+
+  const runAction = async (fn) => {
+    setActionErr("");
+    setBusy(true);
+    try {
+      const updated = await fn();
+      setDuel(updated);
+    } catch (err) {
+      setActionErr(err.message || "Action failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="mx-auto max-w-4xl px-4 py-12 text-center text-sm text-slate-400">Loading duel...</div>;
+  }
+
+  if (error || !duel) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12">
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-sm text-red-300">
+          {error || "Duel not found."}
+        </div>
+      </div>
+    );
+  }
+
+  const isChallenger = user?.id === duel.challenger?.id;
+  const isOpponent = user?.id === duel.opponent?.id;
+  const isParticipant = isChallenger || isOpponent;
+  const isSpectator = !isParticipant;
+
+  const targetDeadlineStr =
+    duel.status === "active"
+      ? duel.end_time
+      : duel.status === "ready_check"
+      ? duel.ready_deadline
+      : duel.status === "pending"
+      ? duel.invite_expires_at
+      : null;
+
+  const secondsLeft = targetDeadlineStr
+    ? Math.max(0, Math.floor((parseUtcDate(targetDeadlineStr).getTime() - nowMs) / 1000))
+    : 0;
+
+  const myRerollsLeft = isChallenger ? 2 - duel.challenger_rerolls : isOpponent ? 2 - duel.opponent_rerolls : 0;
+  const myReady = isChallenger ? duel.challenger_ready : isOpponent ? duel.opponent_ready : false;
+
+  const handleRematch = async () => {
+    setActionErr("");
+    setBusy(true);
+    try {
+      const next = await api.post(`/api/duels/${duel.id}/rematch`);
+      navigate(`/duels/${next.id}`);
+    } catch (err) {
+      setActionErr(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+      {actionErr && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
+          {actionErr}
+        </div>
+      )}
+
+      {duel.platform_error && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
+          {duel.platform_error} — retrying automatically on next check.
+        </div>
+      )}
+
+      {/* Top header & scoreboard */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="rounded bg-sky-500/15 px-2.5 py-1 font-semibold uppercase text-sky-400">
+              Duel #{duel.id} • {duel.platform}
+            </span>
+            <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
+              {duel.is_rated ? "Rated" : "Unrated"} • {duel.duration_minutes}m
+            </span>
+            {isSpectator && duel.status === "active" && (
+              <span className="rounded bg-amber-500/15 px-2.5 py-1 text-amber-300">Spectating</span>
+            )}
+          </div>
+
+          <div className="text-right">
+            <span className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 font-mono text-sm font-bold text-white">
+              {duel.status === "active"
+                ? `Time Left: ${formatMmSs(secondsLeft)}`
+                : duel.status === "ready_check"
+                ? `Ready Check: ${formatMmSs(secondsLeft)}`
+                : duel.status.toUpperCase()}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 items-center gap-4 md:grid-cols-3">
+          {/* Challenger */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+            <Avatar user={duel.challenger} size="md" />
+            <div className="min-w-0 flex-1">
+              <Link to={`/u/${duel.challenger?.username}`} className="truncate font-semibold text-white hover:text-sky-400">
+                @{duel.challenger?.username}
+              </Link>
+              <p className="text-xs text-slate-400">Elo {duel.challenger?.duel_rating}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-lg font-bold text-sky-400">
+                {duel.scoreboard.challenger_solved}/{duel.problem_count}
+              </p>
+              <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.challenger_total_seconds)}</p>
+            </div>
+          </div>
+
+          <div className="text-center text-xs font-bold uppercase tracking-widest text-slate-500">VS</div>
+
+          {/* Opponent */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+            {duel.opponent ? (
+              <>
+                <Avatar user={duel.opponent} size="md" />
+                <div className="min-w-0 flex-1">
+                  <Link
+                    to={`/u/${duel.opponent?.username}`}
+                    className="truncate font-semibold text-white hover:text-sky-400"
+                  >
+                    @{duel.opponent?.username}
+                  </Link>
+                  <p className="text-xs text-slate-400">Elo {duel.opponent?.duel_rating}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-sky-400">
+                    {duel.scoreboard.opponent_solved}/{duel.problem_count}
+                  </p>
+                  <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.opponent_total_seconds)}</p>
+                </div>
+              </>
+            ) : (
+              <div className="w-full text-center text-sm text-slate-400">Open Challenge — Waiting for opponent</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Pending invitation summary */}
+      {duel.status === "pending" && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-white">Challenge Settings Summary</h2>
+          <div className="grid gap-3 text-xs text-slate-300 sm:grid-cols-3">
+            <div>Platform: <strong className="text-white">{duel.platform}</strong></div>
+            <div>Problems: <strong className="text-white">{duel.problem_count}</strong></div>
+            <div>Duration: <strong className="text-white">{duel.duration_minutes} mins</strong></div>
+            {duel.cf_count > 0 && (
+              <div>CF Rating: <strong className="text-white">{duel.cf_min_rating}–{duel.cf_max_rating}</strong></div>
+            )}
+            {duel.cf_min_year && (
+              <div>CF Freshness: <strong className="text-white">After {duel.cf_min_year}</strong></div>
+            )}
+            {duel.lc_count > 0 && (
+              <div>LC Diffs: <strong className="text-white">{duel.lc_difficulties.join(", ")}</strong></div>
+            )}
+            <div>Include Tags: <strong className="text-white">{duel.include_tags.join(", ") || "Any"}</strong></div>
+            <div>Exclude Tags: <strong className="text-white">{duel.exclude_tags.join(", ") || "None"}</strong></div>
+            <div>Expires: <strong className="text-white">{formatIST(duel.invite_expires_at)}</strong></div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 pt-2">
+            {((duel.is_open && !isChallenger) || isOpponent) && (
+              <button
+                disabled={busy}
+                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/accept`))}
+                className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
+              >
+                {busy ? "Selecting Problems..." : "Accept Challenge"}
+              </button>
+            )}
+            {isOpponent && (
+              <button
+                disabled={busy}
+                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/reject`))}
+                className="rounded-lg border border-red-500/40 px-4 py-2 text-sm text-red-300 hover:bg-red-500/10"
+              >
+                Decline
+              </button>
+            )}
+            {isChallenger && (
+              <button
+                disabled={busy}
+                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/cancel`))}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:text-white"
+              >
+                Cancel Challenge
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Ready check banner */}
+      {duel.status === "ready_check" && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-sky-300">Ready Check — Review Problems</h2>
+              <p className="text-xs text-slate-300">
+                Timer starts when both players click Ready. Auto-cancels in {formatMmSs(secondsLeft)} if not ready.
+              </p>
+            </div>
+            {isParticipant && (
+              <button
+                disabled={busy || myReady}
+                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/ready`))}
+                className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+              >
+                {myReady ? "Ready ✓ (Waiting for opponent)" : "I'm Ready"}
+              </button>
+            )}
+          </div>
+          <div className="flex gap-4 text-xs text-slate-300">
+            <span>
+              @{duel.challenger?.username}: {duel.challenger_ready ? "Ready ✓" : "Waiting..."}
+            </span>
+            <span>
+              @{duel.opponent?.username}: {duel.opponent_ready ? "Ready ✓" : "Waiting..."}
+            </span>
+            {isParticipant && duel.lc_count > 0 && <span>Your LeetCode re-rolls left: {myRerollsLeft}/2</span>}
+          </div>
+        </div>
+      )}
+
+      {/* Result summary */}
+      {(duel.status === "completed" || duel.status === "cancelled" || duel.status === "expired" || duel.status === "declined") && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-white">
+                {duel.status === "completed"
+                  ? duel.is_draw
+                    ? "Match Ended in a Draw"
+                    : `Winner: @${duel.winner_id === duel.challenger?.id ? duel.challenger?.username : duel.opponent?.username}`
+                  : `Duel ${duel.status.toUpperCase()}`}
+              </h2>
+              {duel.cancel_reason && <p className="text-xs text-slate-400">{duel.cancel_reason}</p>}
+              {duel.status === "completed" && duel.is_rated && duel.challenger_rating_after !== null && (
+                <p className="mt-1 text-xs text-slate-300">
+                  Elo changes: @{duel.challenger?.username}{" "}
+                  <strong>
+                    {duel.challenger_rating_before} → {duel.challenger_rating_after}
+                  </strong>{" "}
+                  • @{duel.opponent?.username}{" "}
+                  <strong>
+                    {duel.opponent_rating_before} → {duel.opponent_rating_after}
+                  </strong>
+                </p>
+              )}
+            </div>
+            {isParticipant && duel.opponent && (
+              <button
+                disabled={busy}
+                onClick={handleRematch}
+                className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
+              >
+                Rematch (Same Settings)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Problems table (shown in ready_check, active, completed) */}
+      {duel.problems.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-white">Duel Problems</h2>
+            {duel.lc_count > 0 && (
+              <span className="text-xs text-amber-300">
+                Unsolved check is partial on LeetCode; use Re-roll if you already solved it.
+              </span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="py-2 pr-4">Problem</th>
+                  <th className="py-2 pr-4">Platform</th>
+                  <th className="py-2 pr-4">Difficulty</th>
+                  <th className="py-2 pr-4">@{duel.challenger?.username}</th>
+                  <th className="py-2 pr-4">@{duel.opponent?.username}</th>
+                  {duel.status === "ready_check" && duel.lc_count > 0 && <th className="py-2">Action</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {duel.problems.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-3 pr-4">
+                      <a href={p.url} target="_blank" rel="noreferrer" className="font-medium text-sky-400 hover:underline">
+                        {p.title} ↗
+                      </a>
+                    </td>
+                    <td className="py-3 pr-4 text-xs uppercase text-slate-300">{p.platform}</td>
+                    <td className="py-3 pr-4 text-xs text-slate-300">{p.difficulty_label}</td>
+                    <td className="py-3 pr-4 text-xs">
+                      {p.challenger_status === "solved" ? (
+                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
+                          Solved ({formatMmSs(p.challenger_solve_seconds)})
+                        </span>
+                      ) : p.challenger_status === "attempted" ? (
+                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">Attempted</span>
+                      ) : (
+                        <span className="text-slate-500">Not tried</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-xs">
+                      {p.opponent_status === "solved" ? (
+                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
+                          Solved ({formatMmSs(p.opponent_solve_seconds)})
+                        </span>
+                      ) : p.opponent_status === "attempted" ? (
+                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">Attempted</span>
+                      ) : (
+                        <span className="text-slate-500">Not tried</span>
+                      )}
+                    </td>
+                    {duel.status === "ready_check" && duel.lc_count > 0 && (
+                      <td className="py-3">
+                        {p.platform === "leetcode" && isParticipant && myRerollsLeft > 0 && (
+                          <button
+                            disabled={busy}
+                            onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/reroll`, { duel_problem_id: p.id }))}
+                            className="rounded border border-sky-500/40 px-2.5 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
+                          >
+                            Re-roll
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {duel.status === "active" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-400">
+              <span>
+                Started: {formatIST(duel.start_time)} • Ends: {formatIST(duel.end_time)}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={loadDuel}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
+                >
+                  Check Submissions Now
+                </button>
+                {isParticipant && (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm("Give up this duel? Your opponent will win immediately.")) {
+                        runAction(() => api.post(`/api/duels/${duel.id}/give-up`));
+                      }
+                    }}
+                    className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+                  >
+                    Give Up
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

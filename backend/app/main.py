@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import Base, engine
-from app.routers import admin, auth, codeforces, leetcode, users
+from app.routers import admin, auth, codeforces, duels, leetcode, users
 
 # Create database tables automatically on startup (safe for local SQLite & fresh Postgres).
 Base.metadata.create_all(bind=engine)
@@ -30,6 +30,7 @@ app.include_router(users.router)
 app.include_router(admin.router)
 app.include_router(codeforces.router)
 app.include_router(leetcode.router)
+app.include_router(duels.router)
 
 
 @app.get("/api/health")

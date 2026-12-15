@@ -179,3 +179,96 @@ class LeetCodeProblem(Base):
     tags_json = Column(Text, default="[]", nullable=False)
     is_paid_only = Column(Boolean, default=False, nullable=False)
     cached_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class Duel(Base):
+    """1v1 coding duel between two IIIT Allahabad students."""
+
+    __tablename__ = "duels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    challenger_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    opponent_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True)
+    is_open = Column(Boolean, default=False, nullable=False)
+
+    platform = Column(String(16), nullable=False)  # codeforces, leetcode, mix
+    problem_count = Column(Integer, nullable=False)  # 1, 3, 5
+    cf_count = Column(Integer, default=0, nullable=False)
+    lc_count = Column(Integer, default=0, nullable=False)
+
+    cf_min_rating = Column(Integer, nullable=True)
+    cf_max_rating = Column(Integer, nullable=True)
+    cf_increasing_difficulty = Column(Boolean, default=False, nullable=False)
+    cf_min_year = Column(Integer, nullable=True)
+
+    lc_difficulties_json = Column(Text, default="[]", nullable=False)
+    include_tags_json = Column(Text, default="[]", nullable=False)
+    exclude_tags_json = Column(Text, default="[]", nullable=False)
+
+    duration_minutes = Column(Integer, nullable=False)
+    is_rated = Column(Boolean, default=True, nullable=False)
+
+    # pending, ready_check, active, completed, cancelled, declined, expired
+    status = Column(String(24), default="pending", index=True, nullable=False)
+    cancel_reason = Column(String(255), nullable=True)
+
+    invite_expires_at = Column(DateTime, nullable=False)
+    ready_deadline = Column(DateTime, nullable=True)
+    challenger_ready = Column(Boolean, default=False, nullable=False)
+    opponent_ready = Column(Boolean, default=False, nullable=False)
+    challenger_rerolls = Column(Integer, default=0, nullable=False)
+    opponent_rerolls = Column(Integer, default=0, nullable=False)
+
+    start_time = Column(DateTime, nullable=True)
+    end_time = Column(DateTime, nullable=True)
+    last_checked_at = Column(DateTime, nullable=True)
+
+    winner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    is_draw = Column(Boolean, default=False, nullable=False)
+    challenger_rating_before = Column(Integer, nullable=True)
+    challenger_rating_after = Column(Integer, nullable=True)
+    opponent_rating_before = Column(Integer, nullable=True)
+    opponent_rating_after = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+    challenger = relationship("User", foreign_keys=[challenger_id])
+    opponent = relationship("User", foreign_keys=[opponent_id])
+    winner = relationship("User", foreign_keys=[winner_id])
+    problems = relationship("DuelProblem", back_populates="duel", cascade="all, delete-orphan", order_by="DuelProblem.position")
+
+
+class DuelProblem(Base):
+    """A single problem assigned to a duel with per-player solve tracking."""
+
+    __tablename__ = "duel_problems"
+
+    id = Column(Integer, primary_key=True, index=True)
+    duel_id = Column(Integer, ForeignKey("duels.id", ondelete="CASCADE"), index=True, nullable=False)
+    position = Column(Integer, nullable=False)
+    platform = Column(String(16), nullable=False)  # codeforces or leetcode
+    problem_key = Column(String(255), nullable=False)  # "1234:A" or "two-sum"
+    title = Column(String(255), nullable=False)
+    difficulty_label = Column(String(32), nullable=False)
+    url = Column(String(500), nullable=False)
+
+    challenger_status = Column(String(16), default="not_tried", nullable=False)
+    challenger_solve_seconds = Column(Integer, nullable=True)
+    opponent_status = Column(String(16), default="not_tried", nullable=False)
+    opponent_solve_seconds = Column(Integer, nullable=True)
+
+    duel = relationship("Duel", back_populates="problems")
+
+
+class DuelRatingHistory(Base):
+    """Post-duel Elo snapshot for plotting a student's duel rating graph."""
+
+    __tablename__ = "duel_rating_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    duel_id = Column(Integer, ForeignKey("duels.id", ondelete="CASCADE"), nullable=False)
+    rating = Column(Integer, nullable=False)
+    delta = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)

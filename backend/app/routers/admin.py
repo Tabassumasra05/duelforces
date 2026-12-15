@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_admin, is_admin_user
-from app.models import User, UserReport
+from app.models import Duel, User, UserReport
 from app.schemas import AdminUserOut, ReportOut
 from app.security import calculate_academic_year
 
@@ -101,9 +101,15 @@ def update_report_status(
 def admin_cancel_duel(
     duel_id: int,
     _: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
 ) -> dict:
-    """Cancel an active or pending duel (completed in Phase 4 when Duel models exist)."""
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Duel {duel_id} not found.",
-    )
+    """Cancel an active, ready_check, or pending duel without rating changes."""
+    duel = db.query(Duel).filter(Duel.id == duel_id).first()
+    if not duel:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Duel {duel_id} not found.")
+    if duel.status in ("completed", "cancelled", "declined", "expired"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Duel is already {duel.status}.")
+    duel.status = "cancelled"
+    duel.cancel_reason = "Cancelled by administrator"
+    db.commit()
+    return {"message": f"Duel #{duel_id} has been cancelled."}

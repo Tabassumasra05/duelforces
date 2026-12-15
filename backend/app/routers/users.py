@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_current_user, is_admin_user
-from app.models import CodeforcesProfileCache, User, UserReport
+from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, User, UserReport
 from app.routers.codeforces import _serialize_cf_cache
 from app.routers.leetcode import serialize_lc_cache
 from app.schemas import (
@@ -286,6 +286,76 @@ def get_full_profile(
     lc_cache, lc_error = get_lc_profile_with_auto_refresh(db, target)
     win_rate = round((target.duel_wins / target.duels_played) * 100, 1) if target.duels_played else 0.0
 
+    # Compute real duel history, platform breakdown, rating graph, and Head-to-Head vs viewer.
+    completed_duels = (
+        db.query(Duel)
+        .filter(
+            Duel.status == "completed",
+            or_(Duel.challenger_id == target.id, Duel.opponent_id == target.id),
+        )
+        .order_by(Duel.completed_at.desc())
+        .all()
+    )
+
+    by_platform = {
+        "codeforces": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
+        "leetcode": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
+        "mix": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
+    }
+    h2h = {"played": 0, "viewer_wins": 0, "target_wins": 0, "draws": 0}
+    history_items = []
+
+    for d in completed_duels:
+        is_challenger = d.challenger_id == target.id
+        other = d.opponent if is_challenger else d.challenger
+        if d.is_draw:
+            outcome = "draw"
+        elif d.winner_id == target.id:
+            outcome = "win"
+        else:
+            outcome = "loss"
+
+        plat_stats = by_platform.get(d.platform)
+        if plat_stats:
+            plat_stats["played"] += 1
+            if outcome == "win":
+                plat_stats["wins"] += 1
+            elif outcome == "loss":
+                plat_stats["losses"] += 1
+            else:
+                plat_stats["draws"] += 1
+
+        if viewer.id != target.id and other and other.id == viewer.id:
+            h2h["played"] += 1
+            if d.is_draw:
+                h2h["draws"] += 1
+            elif d.winner_id == viewer.id:
+                h2h["viewer_wins"] += 1
+            else:
+                h2h["target_wins"] += 1
+
+        r_before = d.challenger_rating_before if is_challenger else d.opponent_rating_before
+        r_after = d.challenger_rating_after if is_challenger else d.opponent_rating_after
+        history_items.append(
+            {
+                "duel_id": d.id,
+                "platform": d.platform,
+                "opponent_username": other.username if other else "unknown",
+                "outcome": outcome,
+                "is_rated": d.is_rated,
+                "rating_delta": (r_after - r_before) if (r_after is not None and r_before is not None) else 0,
+                "completed_at": d.completed_at,
+            }
+        )
+
+    rating_rows = (
+        db.query(DuelRatingHistory)
+        .filter(DuelRatingHistory.user_id == target.id)
+        .order_by(DuelRatingHistory.id.asc())
+        .limit(40)
+        .all()
+    )
+
     return {
         "user": to_public_user_out(target, cf_avatar_url=cf_cache.avatar_url if cf_cache else None),
         "is_own_profile": viewer.id == target.id,
@@ -302,20 +372,13 @@ def get_full_profile(
             "win_rate": win_rate,
             "current_streak": target.current_streak,
             "best_streak": target.best_streak,
-            "by_platform": {
-                "codeforces": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
-                "leetcode": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
-                "mix": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
-            },
-            "rating_history": [],
-            "history": [],
+            "by_platform": by_platform,
+            "rating_history": [
+                {"duel_id": r.duel_id, "rating": r.rating, "delta": r.delta} for r in rating_rows
+            ],
+            "history": history_items[:30],
         },
-        "head_to_head": {
-            "played": 0,
-            "viewer_wins": 0,
-            "target_wins": 0,
-            "draws": 0,
-        },
+        "head_to_head": h2h,
         "badges": [],
     }
 
