@@ -36,6 +36,11 @@ export default function ProfilePage() {
   const [cfChallenge, setCfChallenge] = useState(null);
   const [cfBusy, setCfBusy] = useState(false);
 
+  // LeetCode verification state
+  const [lcInput, setLcInput] = useState("");
+  const [lcChallenge, setLcChallenge] = useState(null);
+  const [lcBusy, setLcBusy] = useState(false);
+
   // Duel history filters
   const [platformFilter, setPlatformFilter] = useState("all");
   const [resultFilter, setResultFilter] = useState("all");
@@ -156,6 +161,65 @@ export default function ProfilePage() {
     }
   };
 
+  const handleStartLcVerify = async (e) => {
+    e.preventDefault();
+    setActionErr("");
+    setActionMsg("");
+    setLcBusy(true);
+    try {
+      const res = await api.post("/api/leetcode/verify/start", { username: lcInput });
+      setLcChallenge(res);
+    } catch (err) {
+      setActionErr(err.message);
+    } finally {
+      setLcBusy(false);
+    }
+  };
+
+  const handleCheckLcVerify = async () => {
+    setActionErr("");
+    setActionMsg("");
+    setLcBusy(true);
+    try {
+      const res = await api.post("/api/leetcode/verify/check");
+      setLcChallenge(null);
+      setLcInput("");
+      setActionMsg(res.message);
+      await loadProfile();
+      await refreshMe();
+    } catch (err) {
+      setActionErr(err.message);
+    } finally {
+      setLcBusy(false);
+    }
+  };
+
+  const handleUnlinkLc = async () => {
+    if (!window.confirm("Unlink your LeetCode username?")) return;
+    setActionErr("");
+    setActionMsg("");
+    try {
+      const res = await api.del("/api/leetcode/unlink");
+      setActionMsg(res.message);
+      await loadProfile();
+      await refreshMe();
+    } catch (err) {
+      setActionErr(err.message);
+    }
+  };
+
+  const handleRefreshLc = async () => {
+    setActionErr("");
+    setActionMsg("");
+    try {
+      const res = await api.post(`/api/leetcode/refresh/${username}`);
+      setActionMsg(res.message);
+      await loadProfile();
+    } catch (err) {
+      setActionErr(err.message);
+    }
+  };
+
   const handleReportSubmit = async (e) => {
     e.preventDefault();
     setActionErr("");
@@ -188,7 +252,7 @@ export default function ProfilePage() {
     );
   }
 
-  const { user, is_own_profile, codeforces, cf_error, duel_stats, head_to_head, badges } = profile;
+  const { user, is_own_profile, codeforces, cf_error, leetcode, lc_error, duel_stats, head_to_head, badges } = profile;
   const cfRatingPoints = (codeforces?.rating_history || []).map((r) => ({
     rating: r.newRating,
     label: r.contestName,
@@ -306,73 +370,132 @@ export default function ProfilePage() {
         </form>
       )}
 
-      {/* Own profile: Codeforces handle verification card */}
+      {/* Own profile: Codeforces & LeetCode handle verification cards */}
       {is_own_profile && (
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-white">Link Codeforces Handle</h2>
-              <p className="text-xs text-slate-400">
-                Verify ownership by submitting a COMPILATION_ERROR to an assigned easy problem within 3 minutes.
-              </p>
-            </div>
-            {user.cf_handle && (
-              <button
-                onClick={handleUnlinkCf}
-                className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-              >
-                Unlink ({user.cf_handle})
-              </button>
-            )}
-          </div>
-
-          {!user.cf_handle && (
-            <div className="mt-4 space-y-4">
-              <form onSubmit={handleStartCfVerify} className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  required
-                  value={cfInput}
-                  onChange={(e) => setCfInput(e.target.value)}
-                  placeholder="Enter your Codeforces handle"
-                  className="w-64 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
-                />
+        <div className="grid gap-5 md:grid-cols-2">
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Link Codeforces Handle</h2>
+                <p className="text-xs text-slate-400">
+                  Submit a COMPILATION_ERROR to an assigned easy problem within 3 minutes.
+                </p>
+              </div>
+              {user.cf_handle && (
                 <button
-                  type="submit"
-                  disabled={cfBusy}
-                  className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  onClick={handleUnlinkCf}
+                  className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
                 >
-                  {cfBusy ? "Checking..." : "Start Verification"}
+                  Unlink ({user.cf_handle})
                 </button>
-              </form>
-
-              {cfChallenge && (
-                <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
-                  <p className="font-semibold text-sky-300">{cfChallenge.instructions}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-300">
-                    <a
-                      href={cfChallenge.problem.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded bg-slate-900 px-2.5 py-1 font-medium text-sky-400 hover:underline"
-                    >
-                      Open Problem {cfChallenge.problem.contest_id}
-                      {cfChallenge.problem.index}: {cfChallenge.problem.name} ↗
-                    </a>
-                    <span>Expires at {formatIST(cfChallenge.expires_at)}</span>
-                  </div>
-                  <button
-                    onClick={handleCheckCfVerify}
-                    disabled={cfBusy}
-                    className="mt-3 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-                  >
-                    {cfBusy ? "Verifying..." : "Verify Submission"}
-                  </button>
-                </div>
               )}
             </div>
-          )}
-        </section>
+
+            {!user.cf_handle && (
+              <div className="mt-4 space-y-4">
+                <form onSubmit={handleStartCfVerify} className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={cfInput}
+                    onChange={(e) => setCfInput(e.target.value)}
+                    placeholder="Codeforces handle"
+                    className="flex-1 min-w-[180px] rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={cfBusy}
+                    className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  >
+                    {cfBusy ? "Checking..." : "Start"}
+                  </button>
+                </form>
+
+                {cfChallenge && (
+                  <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+                    <p className="font-semibold text-sky-300">{cfChallenge.instructions}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                      <a
+                        href={cfChallenge.problem.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded bg-slate-900 px-2.5 py-1 font-medium text-sky-400 hover:underline"
+                      >
+                        Open {cfChallenge.problem.contest_id}
+                        {cfChallenge.problem.index}: {cfChallenge.problem.name} ↗
+                      </a>
+                      <span>Expires {formatIST(cfChallenge.expires_at)}</span>
+                    </div>
+                    <button
+                      onClick={handleCheckCfVerify}
+                      disabled={cfBusy}
+                      className="mt-3 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                    >
+                      {cfBusy ? "Verifying..." : "Verify Submission"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Link LeetCode Username</h2>
+                <p className="text-xs text-slate-400">
+                  Paste a random verification code into your LeetCode profile Summary/About.
+                </p>
+              </div>
+              {user.lc_username && (
+                <button
+                  onClick={handleUnlinkLc}
+                  className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+                >
+                  Unlink ({user.lc_username})
+                </button>
+              )}
+            </div>
+
+            {!user.lc_username && (
+              <div className="mt-4 space-y-4">
+                <form onSubmit={handleStartLcVerify} className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={lcInput}
+                    onChange={(e) => setLcInput(e.target.value)}
+                    placeholder="LeetCode username"
+                    className="flex-1 min-w-[180px] rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={lcBusy}
+                    className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  >
+                    {lcBusy ? "Checking..." : "Start"}
+                  </button>
+                </form>
+
+                {lcChallenge && (
+                  <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+                    <p className="font-semibold text-sky-300">{lcChallenge.instructions}</p>
+                    <p className="mt-2 rounded bg-slate-950 px-3 py-1.5 font-mono text-xs text-white">
+                      {lcChallenge.token}
+                    </p>
+                    <button
+                      onClick={handleCheckLcVerify}
+                      disabled={lcBusy}
+                      className="mt-3 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                    >
+                      {lcBusy ? "Verifying..." : "Verify Bio Token"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Codeforces stats */}
@@ -512,6 +635,85 @@ export default function ProfilePage() {
                   )}
                 </div>
               </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* LeetCode stats */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-white">LeetCode Stats</h2>
+            {leetcode?.fetched_at && (
+              <p className="text-xs text-slate-400">Last synced: {formatIST(leetcode.fetched_at)}</p>
+            )}
+          </div>
+          {user.lc_username && (
+            <button
+              onClick={handleRefreshLc}
+              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400"
+            >
+              Refresh LC Stats
+            </button>
+          )}
+        </div>
+
+        {lc_error && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            LeetCode data unavailable right now. Showing last cached values if present.
+          </div>
+        )}
+
+        {!user.lc_username ? (
+          <p className="text-sm text-slate-400">No LeetCode username linked yet.</p>
+        ) : !leetcode ? (
+          <p className="text-sm text-slate-400">LeetCode data unavailable.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <p className="text-xs text-slate-400">Total Solved</p>
+                <p className="mt-1 text-2xl font-bold text-white">{leetcode.total_solved}</p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <p className="text-xs text-emerald-400">Easy</p>
+                <p className="mt-1 text-2xl font-bold text-emerald-300">{leetcode.easy_solved}</p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <p className="text-xs text-amber-400">Medium</p>
+                <p className="mt-1 text-2xl font-bold text-amber-300">{leetcode.medium_solved}</p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <p className="text-xs text-red-400">Hard</p>
+                <p className="mt-1 text-2xl font-bold text-red-300">{leetcode.hard_solved}</p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <p className="text-xs text-slate-400">Contest Rating</p>
+                <p className="mt-1 text-2xl font-bold text-sky-400">
+                  {leetcode.contest_rating ? Math.round(leetcode.contest_rating) : "—"}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <h3 className="mb-2 text-sm font-semibold text-white">Recent Accepted Submissions</h3>
+              {(leetcode.recent_accepted || []).length === 0 ? (
+                <p className="text-xs text-slate-500">No recent public accepted submissions.</p>
+              ) : (
+                <ul className="space-y-1.5 text-xs">
+                  {leetcode.recent_accepted.slice(0, 8).map((item, idx) => (
+                    <li key={idx} className="flex items-center justify-between gap-2">
+                      <a href={item.url} target="_blank" rel="noreferrer" className="truncate text-sky-400 hover:underline">
+                        {item.title}
+                      </a>
+                      <span className="shrink-0 text-slate-500">
+                        {item.timestamp ? formatIST(new Date(item.timestamp * 1000).toISOString()) : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </>
         )}

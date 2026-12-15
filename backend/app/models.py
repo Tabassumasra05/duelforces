@@ -1,6 +1,6 @@
 """SQLAlchemy ORM models for DuelForces."""
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.database import Base, utcnow
@@ -147,3 +147,35 @@ class CacheMeta(Base):
 
     key = Column(String(64), primary_key=True)
     updated_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class LeetCodeProfileCache(Base):
+    """Cached LeetCode profile stats and recent accepted submissions per student."""
+
+    __tablename__ = "leetcode_profile_cache"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    username = Column(String(64), index=True, nullable=False)
+    total_solved = Column(Integer, default=0, nullable=False)
+    easy_solved = Column(Integer, default=0, nullable=False)
+    medium_solved = Column(Integer, default=0, nullable=False)
+    hard_solved = Column(Integer, default=0, nullable=False)
+    contest_rating = Column(Float, nullable=True)
+    recent_accepted_json = Column(Text, default="[]", nullable=False)
+    active_days_60d_json = Column(Text, default="[]", nullable=False)
+    fetched_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class LeetCodeProblem(Base):
+    """Cached LeetCode problem list (public problems filtered to non-paid-only during selection)."""
+
+    __tablename__ = "leetcode_problems"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String(255), unique=True, index=True, nullable=False)
+    title = Column(String(255), nullable=False)
+    difficulty = Column(String(16), index=True, nullable=False)  # Easy, Medium, Hard
+    tags_json = Column(Text, default="[]", nullable=False)
+    is_paid_only = Column(Boolean, default=False, nullable=False)
+    cached_at = Column(DateTime, default=utcnow, nullable=False)

@@ -10,6 +10,7 @@ from app.database import get_db
 from app.dependencies import get_current_active_user, get_current_user, is_admin_user
 from app.models import CodeforcesProfileCache, User, UserReport
 from app.routers.codeforces import _serialize_cf_cache
+from app.routers.leetcode import serialize_lc_cache
 from app.schemas import (
     ChangePasswordRequest,
     DeleteAccountRequest,
@@ -27,6 +28,7 @@ from app.security import (
     verify_secret,
 )
 from app.services.codeforces_service import get_cf_profile_with_auto_refresh
+from app.services.leetcode_service import get_lc_profile_with_auto_refresh
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -281,6 +283,7 @@ def get_full_profile(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
 
     cf_cache, cf_error = get_cf_profile_with_auto_refresh(db, target)
+    lc_cache, lc_error = get_lc_profile_with_auto_refresh(db, target)
     win_rate = round((target.duel_wins / target.duels_played) * 100, 1) if target.duels_played else 0.0
 
     return {
@@ -288,8 +291,8 @@ def get_full_profile(
         "is_own_profile": viewer.id == target.id,
         "codeforces": _serialize_cf_cache(cf_cache),
         "cf_error": cf_error,
-        "leetcode": None,
-        "lc_error": None,
+        "leetcode": serialize_lc_cache(lc_cache),
+        "lc_error": lc_error,
         "duel_stats": {
             "rating": target.duel_rating,
             "played": target.duels_played,

@@ -63,6 +63,10 @@ class CfVerifyStartRequest(BaseModel):
     handle: str = Field(..., min_length=1, max_length=64)
 
 
+class LcVerifyStartRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+
+
 class PublicUserOut(BaseModel):
     """Public user representation — NEVER includes email or password_hash."""
 
