@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <!-- Left bracket sword -->
+  <path d="M23 18L10 32L23 46" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M20 41L14 47" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Right bracket sword -->
+  <path d="M41 18L54 32L41 46" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M44 41L50 47" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Center lightning bolt -->
+  <path d="M34 15L25 34H32L30 49L39 30H32L34 15Z" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

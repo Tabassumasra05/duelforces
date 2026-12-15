@@ -1,0 +1,89 @@
+// Root React router configuration with protected routes for all authenticated pages.
+
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import Navbar from "./components/Navbar";
+import ProtectedRoute from "./components/ProtectedRoute";
+import { AuthProvider } from "./context/AuthContext";
+import AdminPage from "./pages/AdminPage";
+import ForgotPasswordPage from "./pages/ForgotPasswordPage";
+import LandingPage from "./pages/LandingPage";
+import LoginPage from "./pages/LoginPage";
+import PlaceholderPage from "./pages/PlaceholderPage";
+import SettingsPage from "./pages/SettingsPage";
+import SignupPage from "./pages/SignupPage";
+import VerifyOtpPage from "./pages/VerifyOtpPage";
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <div className="min-h-screen bg-slate-950 text-slate-100">
+          <Navbar />
+          <main>
+            <Routes>
+              {/* Public routes */}
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/verify-otp" element={<VerifyOtpPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+
+              {/* Authenticated routes */}
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute>
+                    <SettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute adminOnly>
+                    <AdminPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/arena"
+                element={
+                  <ProtectedRoute>
+                    <PlaceholderPage
+                      title="Duel Arena"
+                      subtitle="Discover IIITA students, send 1v1 challenges, accept open duels, and watch live battles."
+                    />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/leaderboards"
+                element={
+                  <ProtectedRoute>
+                    <PlaceholderPage
+                      title="Leaderboards"
+                      subtitle="Coding Activity and Duel Elo leaderboards for IIIT Allahabad."
+                    />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/u/:username"
+                element={
+                  <ProtectedRoute>
+                    <PlaceholderPage
+                      title="Student Profile"
+                      subtitle="Codeforces, LeetCode, Duel Stats, Head-to-Head, and Badges will appear here."
+                    />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </main>
+        </div>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}

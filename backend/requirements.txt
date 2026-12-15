@@ -1,0 +1,23 @@
+# Core web framework and ASGI server
+fastapi>=0.115.0
+uvicorn>=0.32.0
+
+# Database ORM (works with both SQLite and PostgreSQL)
+sqlalchemy>=2.0.36
+# Uncomment psycopg[binary] when deploying to PostgreSQL in production:
+# psycopg[binary]>=3.2.0
+
+# Environment variables and HTTP client
+python-dotenv>=1.0.1
+httpx>=0.28.0
+
+# Authentication: password hashing and JWT tokens
+bcrypt>=4.2.0
+PyJWT>=2.10.0
+
+# File uploads and image resizing (for user avatars)
+python-multipart>=0.0.18
+pillow>=11.0.0
+
+# Automated testing
+pytest>=8.3.0
