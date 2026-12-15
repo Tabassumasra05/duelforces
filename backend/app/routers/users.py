@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_current_user, is_admin_user
-from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, LeetCodeProfileCache, User, UserReport
+from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, LeetCodeProfileCache, User, UserBadge, UserReport
 from app.routers.codeforces import _serialize_cf_cache
 from app.routers.leetcode import serialize_lc_cache
 from app.schemas import (
@@ -419,6 +419,13 @@ def get_full_profile(
         .all()
     )
 
+    badge_rows = (
+        db.query(UserBadge)
+        .filter(UserBadge.user_id == target.id)
+        .order_by(UserBadge.earned_at.desc())
+        .all()
+    )
+
     return {
         "user": to_public_user_out(target, cf_avatar_url=cf_cache.avatar_url if cf_cache else None),
         "is_own_profile": viewer.id == target.id,
@@ -442,7 +449,15 @@ def get_full_profile(
             "history": history_items[:30],
         },
         "head_to_head": h2h,
-        "badges": [],
+        "badges": [
+            {
+                "slug": b.slug,
+                "name": b.name,
+                "description": b.description,
+                "earned_at": b.earned_at,
+            }
+            for b in badge_rows
+        ],
     }
 
 

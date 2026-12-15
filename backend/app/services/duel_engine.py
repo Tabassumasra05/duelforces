@@ -17,7 +17,7 @@ from app.models import (
     Notification,
     User,
 )
-from app.services import codeforces_service, leetcode_service
+from app.services import badges_service, codeforces_service, leetcode_service
 from app.services.codeforces_service import CodeforcesAPIError
 from app.services.leetcode_service import LeetCodeAPIError
 
@@ -545,9 +545,12 @@ def _apply_elo_and_stats(db: Session, duel: Duel) -> None:
         challenger.current_streak = 0
         s_c, s_o = 0.0, 1.0
 
+    r_c = challenger.duel_rating
+    r_o = opponent.duel_rating
+    duel.challenger_rating_before = r_c
+    duel.opponent_rating_before = r_o
+
     if duel.is_rated:
-        r_c = challenger.duel_rating
-        r_o = opponent.duel_rating
         k_c = 32 if c_played_before < 10 else 24
         k_o = 32 if o_played_before < 10 else 24
 
@@ -557,9 +560,7 @@ def _apply_elo_and_stats(db: Session, duel: Duel) -> None:
         delta_c = round(k_c * (s_c - e_c))
         delta_o = round(k_o * (s_o - e_o))
 
-        duel.challenger_rating_before = r_c
         duel.challenger_rating_after = r_c + delta_c
-        duel.opponent_rating_before = r_o
         duel.opponent_rating_after = r_o + delta_o
 
         challenger.duel_rating = r_c + delta_c
@@ -581,6 +582,9 @@ def _apply_elo_and_stats(db: Session, duel: Duel) -> None:
                 delta=delta_o,
             )
         )
+    else:
+        duel.challenger_rating_after = r_c
+        duel.opponent_rating_after = r_o
 
 
 def finalize_duel(db: Session, duel: Duel, forfeit_winner_id: int | None = None) -> list[str]:
@@ -636,7 +640,12 @@ def finalize_duel(db: Session, duel: Duel, forfeit_winner_id: int | None = None)
             )
     db.commit()
     db.refresh(duel)
-    return []
+    awarded_names: list[str] = []
+    if challenger:
+        awarded_names.extend(b.name for b in badges_service.evaluate_badges_for_user(db, challenger, triggering_duel=duel))
+    if opponent:
+        awarded_names.extend(b.name for b in badges_service.evaluate_badges_for_user(db, opponent, triggering_duel=duel))
+    return awarded_names
 
 
 def give_up_duel(db: Session, duel: Duel, user: User) -> Duel:

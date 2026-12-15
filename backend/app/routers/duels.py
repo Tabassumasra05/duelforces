@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user
-from app.models import Duel, User
+from app.models import Duel, User, UserBadge
 from app.routers.users import to_public_user_out
 from app.schemas import CreateDuelRequest, RerollRequest
 from app.services import duel_engine
@@ -17,12 +17,26 @@ from app.services.duel_engine import DuelEngineError
 router = APIRouter(prefix="/api/duels", tags=["duels"])
 
 
-def _serialize_duel(duel: Duel, platform_error: str | None = None) -> dict:
+def _serialize_duel(duel: Duel, platform_error: str | None = None, db: Session | None = None) -> dict:
     """Serialize a Duel + its DuelProblems and players into JSON-safe dict."""
     c_solved = sum(1 for p in duel.problems if p.challenger_status == "solved")
     o_solved = sum(1 for p in duel.problems if p.opponent_status == "solved")
     c_time = sum(p.challenger_solve_seconds or 0 for p in duel.problems if p.challenger_status == "solved")
     o_time = sum(p.opponent_solve_seconds or 0 for p in duel.problems if p.opponent_status == "solved")
+
+    new_badges = []
+    if db is not None and duel.status == "completed":
+        rows = db.query(UserBadge).filter(UserBadge.duel_id == duel.id).all()
+        new_badges = [
+            {
+                "user_id": b.user_id,
+                "slug": b.slug,
+                "name": b.name,
+                "description": b.description,
+                "earned_at": b.earned_at,
+            }
+            for b in rows
+        ]
 
     return {
         "id": duel.id,
@@ -59,6 +73,7 @@ def _serialize_duel(duel: Duel, platform_error: str | None = None) -> dict:
         "created_at": duel.created_at,
         "completed_at": duel.completed_at,
         "platform_error": platform_error,
+        "new_badges": new_badges,
         "challenger": to_public_user_out(duel.challenger) if duel.challenger else None,
         "opponent": to_public_user_out(duel.opponent) if duel.opponent else None,
         "scoreboard": {
@@ -210,7 +225,7 @@ def get_duel_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Duel not found.")
 
     platform_error = duel_engine.check_duel_progress(db, duel)
-    return _serialize_duel(duel, platform_error=platform_error)
+    return _serialize_duel(duel, platform_error=platform_error, db=db)
 
 
 @router.post("/{duel_id}/accept")
@@ -317,7 +332,7 @@ def give_up(
         updated = duel_engine.give_up_duel(db, duel, user)
     except DuelEngineError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return _serialize_duel(updated)
+    return _serialize_duel(updated, db=db)
 
 
 @router.post("/{duel_id}/rematch", status_code=status.HTTP_201_CREATED)

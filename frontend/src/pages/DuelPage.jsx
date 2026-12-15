@@ -317,6 +317,20 @@ export default function DuelPage() {
                   </strong>
                 </p>
               )}
+              {(duel.new_badges || []).length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-sky-400">New Badges:</span>
+                  {duel.new_badges.map((b, i) => (
+                    <span
+                      key={i}
+                      title={b.description}
+                      className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300"
+                    >
+                      {b.name}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             {isParticipant && duel.opponent && (
               <button

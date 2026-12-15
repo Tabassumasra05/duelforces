@@ -287,3 +287,18 @@ class Notification(Base):
     link = Column(String(255), nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class UserBadge(Base):
+    """Achievement badge earned by a student with unlock timestamp and optional triggering duel."""
+
+    __tablename__ = "user_badges"
+    __table_args__ = (UniqueConstraint("user_id", "slug", name="uq_user_badge"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    slug = Column(String(64), nullable=False)
+    name = Column(String(100), nullable=False)
+    description = Column(String(255), nullable=False)
+    duel_id = Column(Integer, ForeignKey("duels.id", ondelete="SET NULL"), nullable=True)
+    earned_at = Column(DateTime, default=utcnow, nullable=False)

@@ -841,13 +841,15 @@ export default function ProfilePage() {
           {badges.length === 0 ? (
             <p className="text-xs text-slate-500">No badges earned yet.</p>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {badges.map((b) => (
-                <span key={b.slug} className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-300">
-                  {b.name}
-                </span>
-              ))}
-            </div>
+          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+            {badges.map((b) => (
+              <div key={b.slug} className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs">
+                <p className="font-semibold text-sky-300">{b.name}</p>
+                <p className="mt-0.5 text-slate-300">{b.description}</p>
+                <p className="mt-1 text-[11px] text-slate-400">Earned: {formatIST(b.earned_at)}</p>
+              </div>
+            ))}
+          </div>
           )}
         </div>
       </section>

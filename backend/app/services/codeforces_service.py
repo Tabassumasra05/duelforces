@@ -310,6 +310,8 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
     cache.fetched_at = now
     db.commit()
     db.refresh(cache)
+    from app.services import badges_service
+    badges_service.evaluate_badges_for_user(db, user)
     return cache
 
 
