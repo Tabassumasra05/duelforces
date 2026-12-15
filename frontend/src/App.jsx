@@ -9,6 +9,7 @@ import ArenaPage from "./pages/ArenaPage";
 import DuelPage from "./pages/DuelPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import LandingPage from "./pages/LandingPage";
+import LeaderboardsPage from "./pages/LeaderboardsPage";
 import LoginPage from "./pages/LoginPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
@@ -69,10 +70,7 @@ export default function App() {
                 path="/leaderboards"
                 element={
                   <ProtectedRoute>
-                    <PlaceholderPage
-                      title="Leaderboards"
-                      subtitle="Coding Activity and Duel Elo leaderboards for IIIT Allahabad."
-                    />
+                    <LeaderboardsPage />
                   </ProtectedRoute>
                 }
               />
