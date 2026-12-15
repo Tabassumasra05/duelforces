@@ -9,6 +9,7 @@ import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
+import ProfilePage from "./pages/ProfilePage";
 import SettingsPage from "./pages/SettingsPage";
 import SignupPage from "./pages/SignupPage";
 import VerifyOtpPage from "./pages/VerifyOtpPage";
@@ -71,10 +72,7 @@ export default function App() {
                 path="/u/:username"
                 element={
                   <ProtectedRoute>
-                    <PlaceholderPage
-                      title="Student Profile"
-                      subtitle="Codeforces, LeetCode, Duel Stats, Head-to-Head, and Badges will appear here."
-                    />
+                    <ProfilePage />
                   </ProtectedRoute>
                 }
               />

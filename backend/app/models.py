@@ -1,6 +1,6 @@
 """SQLAlchemy ORM models for DuelForces."""
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, String
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.database import Base, utcnow
@@ -24,7 +24,20 @@ class User(Base):
     is_verified = Column(Boolean, default=False, nullable=False)
     is_banned = Column(Boolean, default=False, nullable=False)
 
-    # Profile picture uploaded by user (resized to JPEG/PNG/WebP bytes, max 1 MB upload).
+    # Linked competitive programming accounts (one verified handle per platform per account).
+    cf_handle = Column(String(64), unique=True, index=True, nullable=True)
+    lc_username = Column(String(64), unique=True, index=True, nullable=True)
+
+    # Duel rating & record (updated after rated/unrated duels in Phase 4).
+    duel_rating = Column(Integer, default=1200, nullable=False)
+    duels_played = Column(Integer, default=0, nullable=False)
+    duel_wins = Column(Integer, default=0, nullable=False)
+    duel_losses = Column(Integer, default=0, nullable=False)
+    duel_draws = Column(Integer, default=0, nullable=False)
+    current_streak = Column(Integer, default=0, nullable=False)
+    best_streak = Column(Integer, default=0, nullable=False)
+
+    # Profile picture uploaded by user (resized to WebP/JPEG/PNG bytes, max 1 MB upload).
     avatar_bytes = Column(LargeBinary, nullable=True)
     avatar_mime = Column(String(64), nullable=True)
 
@@ -73,3 +86,64 @@ class UserReport(Base):
 
     reporter = relationship("User", foreign_keys=[reporter_id])
     reported_user = relationship("User", foreign_keys=[reported_user_id])
+
+
+class HandleVerification(Base):
+    """Pending ownership challenge for verifying Codeforces or LeetCode handles."""
+
+    __tablename__ = "handle_verifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    platform = Column(String(32), nullable=False)  # "codeforces" or "leetcode"
+    handle = Column(String(64), nullable=False)
+    challenge_json = Column(Text, nullable=False)
+    requested_at = Column(DateTime, default=utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+
+
+class CodeforcesProfileCache(Base):
+    """Cached Codeforces profile, rating history, and submission breakdown per student."""
+
+    __tablename__ = "codeforces_profile_cache"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    handle = Column(String(64), index=True, nullable=False)
+    rating = Column(Integer, nullable=True)
+    max_rating = Column(Integer, nullable=True)
+    rank = Column(String(64), nullable=True)
+    max_rank = Column(String(64), nullable=True)
+    avatar_url = Column(String(500), nullable=True)
+    unique_solved_count = Column(Integer, default=0, nullable=False)
+    rating_history_json = Column(Text, default="[]", nullable=False)
+    solved_by_rating_json = Column(Text, default="{}", nullable=False)
+    top_tags_json = Column(Text, default="[]", nullable=False)
+    recent_accepted_json = Column(Text, default="[]", nullable=False)
+    active_days_60d_json = Column(Text, default="[]", nullable=False)
+    fetched_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class CodeforcesProblem(Base):
+    """Cached Codeforces problemset entry with contest year for freshness filtering."""
+
+    __tablename__ = "codeforces_problems"
+    __table_args__ = (UniqueConstraint("contest_id", "problem_index", name="uq_cf_problem"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    contest_id = Column(Integer, index=True, nullable=False)
+    problem_index = Column(String(16), nullable=False)
+    name = Column(String(255), nullable=False)
+    rating = Column(Integer, nullable=True, index=True)
+    tags_json = Column(Text, default="[]", nullable=False)
+    contest_year = Column(Integer, nullable=True, index=True)
+    cached_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class CacheMeta(Base):
+    """Tracks last refresh timestamp for shared global caches (CF/LC problemsets)."""
+
+    __tablename__ = "cache_meta"
+
+    key = Column(String(64), primary_key=True)
+    updated_at = Column(DateTime, default=utcnow, nullable=False)

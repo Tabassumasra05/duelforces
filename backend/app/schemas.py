@@ -59,6 +59,10 @@ class ReportUserRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
 
 
+class CfVerifyStartRequest(BaseModel):
+    handle: str = Field(..., min_length=1, max_length=64)
+
+
 class PublicUserOut(BaseModel):
     """Public user representation — NEVER includes email or password_hash."""
 
@@ -69,6 +73,16 @@ class PublicUserOut(BaseModel):
     admission_year: int | None = None
     academic_year: int | None = None
     bio: str
+    cf_handle: str | None = None
+    lc_username: str | None = None
+    duel_rating: int = 1200
+    duels_played: int = 0
+    duel_wins: int = 0
+    duel_losses: int = 0
+    duel_draws: int = 0
+    current_streak: int = 0
+    best_streak: int = 0
+    cf_avatar_url: str | None = None
     is_banned: bool
     has_avatar: bool
     last_seen_at: datetime | None = None

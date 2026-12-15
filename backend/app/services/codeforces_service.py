@@ -1,0 +1,352 @@
+"""Codeforces official API client with shared 2-second rate limiter, backoff retries, and DB caching."""
+
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+import json
+import random
+import threading
+import time
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import utcnow
+from app.models import CacheMeta, CodeforcesProblem, CodeforcesProfileCache, User
+
+CF_API_BASE = "https://codeforces.com/api"
+CF_MIN_INTERVAL_SECONDS = 2.05
+PROFILE_AUTO_REFRESH_MINUTES = 30
+PROFILE_MANUAL_COOLDOWN_MINUTES = 5
+PROBLEMSET_REFRESH_HOURS = 24
+
+# Reliable fallback easy problems for handle verification if problemset cache is empty/unreachable.
+FALLBACK_VERIFY_PROBLEMS = [
+    {"contest_id": 4, "index": "A", "name": "Watermelon", "rating": 800},
+    {"contest_id": 71, "index": "A", "name": "Way Too Long Words", "rating": 800},
+    {"contest_id": 231, "index": "A", "name": "Team", "rating": 800},
+    {"contest_id": 158, "index": "A", "name": "Next Round", "rating": 800},
+    {"contest_id": 50, "index": "A", "name": "Domino piling", "rating": 800},
+    {"contest_id": 282, "index": "A", "name": "Bit++", "rating": 800},
+]
+
+
+class CodeforcesAPIError(Exception):
+    """Raised when Codeforces API fails or returns a non-OK status."""
+
+
+class _SharedRateLimiter:
+    """Thread-safe minimum-interval limiter so all CF requests stay under 1 req / 2 sec."""
+
+    def __init__(self, min_interval: float) -> None:
+        self._lock = threading.Lock()
+        self._last_call = 0.0
+        self._min_interval = min_interval
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self._last_call
+            if elapsed < self._min_interval:
+                time.sleep(self._min_interval - elapsed)
+            self._last_call = time.monotonic()
+
+
+_cf_rate_limiter = _SharedRateLimiter(CF_MIN_INTERVAL_SECONDS)
+
+
+def _cf_get(endpoint: str, params: dict | None = None) -> dict | list:
+    """Call an official Codeforces API endpoint with rate limiting and exponential backoff."""
+    url = f"{CF_API_BASE}/{endpoint}"
+    backoff = 2.0
+
+    for attempt in range(3):
+        _cf_rate_limiter.wait()
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.get(url, params=params)
+        except httpx.RequestError as exc:
+            if attempt == 2:
+                raise CodeforcesAPIError(f"Network error calling Codeforces: {exc}") from exc
+            time.sleep(backoff)
+            backoff *= 2
+            continue
+
+        if resp.status_code in (429, 502, 503, 504):
+            if attempt == 2:
+                raise CodeforcesAPIError(f"Codeforces temporary error ({resp.status_code}).")
+            time.sleep(backoff)
+            backoff *= 2
+            continue
+
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise CodeforcesAPIError("Invalid JSON response from Codeforces.") from exc
+
+        if payload.get("status") != "OK":
+            comment = payload.get("comment", "Codeforces API error")
+            if "call limit" in comment.lower() and attempt < 2:
+                time.sleep(backoff)
+                backoff *= 2
+                continue
+            raise CodeforcesAPIError(comment)
+
+        return payload["result"]
+
+    raise CodeforcesAPIError("Codeforces API retries exhausted.")
+
+
+def fetch_user_info(handle: str) -> dict:
+    """Fetch basic Codeforces user.info record for a single handle."""
+    if settings.mock_mode:
+        from app.services.mock_provider import mock_cf_user_info
+        return mock_cf_user_info(handle)
+    res = _cf_get("user.info", {"handles": handle})
+    if not res:
+        raise CodeforcesAPIError("Codeforces user not found.")
+    return res[0]
+
+
+def fetch_user_rating(handle: str) -> list[dict]:
+    """Fetch rating history from Codeforces user.rating."""
+    if settings.mock_mode:
+        from app.services.mock_provider import mock_cf_user_rating
+        return mock_cf_user_rating(handle)
+    return _cf_get("user.rating", {"handle": handle})
+
+
+def fetch_user_status(handle: str, count: int = 10000) -> list[dict]:
+    """Fetch user submissions from Codeforces user.status."""
+    if settings.mock_mode:
+        from app.services.mock_provider import mock_cf_user_status
+        return mock_cf_user_status(handle)
+    return _cf_get("user.status", {"handle": handle, "from": 1, "count": count})
+
+
+def ensure_cf_problemset_cached(db: Session, force: bool = False) -> None:
+    """Refresh the Codeforces problemset + contest years at most once every 24 hours."""
+    meta = db.query(CacheMeta).filter(CacheMeta.key == "cf_problemset").first()
+    now = utcnow()
+    if not force and meta and (now - meta.updated_at) < timedelta(hours=PROBLEMSET_REFRESH_HOURS):
+        if db.query(CodeforcesProblem.id).first() is not None:
+            return
+
+    if settings.mock_mode:
+        from app.services.mock_provider import mock_cf_problemset
+        problems, contest_years = mock_cf_problemset()
+    else:
+        ps_data = _cf_get("problemset.problems")
+        problems = ps_data.get("problems", [])
+        # Fetch contest list once so each problem knows its contest start year for freshness filters.
+        contests = _cf_get("contest.list", {"gym": "false"})
+        contest_years = {}
+        for c in contests:
+            start_ts = c.get("startTimeSeconds")
+            if start_ts:
+                contest_years[c["id"]] = datetime.fromtimestamp(start_ts, tz=timezone.utc).year
+
+    # Replace cached problem rows cleanly.
+    db.query(CodeforcesProblem).delete()
+    batch = []
+    seen = set()
+    for p in problems:
+        cid = p.get("contestId")
+        idx = p.get("index")
+        name = p.get("name")
+        if not cid or not idx or not name:
+            continue
+        key = (cid, idx)
+        if key in seen:
+            continue
+        seen.add(key)
+        batch.append(
+            CodeforcesProblem(
+                contest_id=cid,
+                problem_index=idx,
+                name=name[:255],
+                rating=p.get("rating"),
+                tags_json=json.dumps(p.get("tags", [])),
+                contest_year=contest_years.get(cid),
+                cached_at=now,
+            )
+        )
+        if len(batch) >= 1000:
+            db.bulk_save_objects(batch)
+            batch.clear()
+    if batch:
+        db.bulk_save_objects(batch)
+
+    if meta:
+        meta.updated_at = now
+    else:
+        db.add(CacheMeta(key="cf_problemset", updated_at=now))
+    db.commit()
+
+
+def pick_verification_problem(db: Session) -> dict:
+    """Pick a random easy Codeforces problem (rating 800-1000) for handle verification."""
+    easy = (
+        db.query(CodeforcesProblem)
+        .filter(CodeforcesProblem.rating >= 800, CodeforcesProblem.rating <= 1000)
+        .limit(200)
+        .all()
+    )
+    if easy:
+        chosen = random.choice(easy)
+        return {
+            "contest_id": chosen.contest_id,
+            "index": chosen.problem_index,
+            "name": chosen.name,
+            "rating": chosen.rating,
+        }
+    return random.choice(FALLBACK_VERIFY_PROBLEMS)
+
+
+def _normalize_cf_avatar(info: dict) -> str | None:
+    """Return usable avatar URL from Codeforces user.info, ignoring CF's generic placeholder."""
+    url = info.get("titlePhoto") or info.get("avatar") or ""
+    if not url:
+        return None
+    if url.startswith("//"):
+        url = "https:" + url
+    lowered = url.lower()
+    if "no-title" in lowered or "no-avatar" in lowered:
+        return None
+    return url
+
+
+def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | None:
+    """Fetch latest Codeforces info, rating history, and submission stats into DB cache."""
+    if not user.cf_handle:
+        return None
+
+    handle = user.cf_handle
+    info = fetch_user_info(handle)
+    rating_history = fetch_user_rating(handle)
+    submissions = fetch_user_status(handle)
+
+    # Deduplicate accepted problems by (contestId, index) so multiple ACs don't inflate counts.
+    solved_problems: dict[tuple[int, str], dict] = {}
+    recent_accepted: list[dict] = []
+    active_days_60d: set[str] = set()
+    cutoff_60d_ts = int((utcnow() - timedelta(days=60)).timestamp())
+
+    for sub in submissions:
+        if sub.get("verdict") != "OK":
+            continue
+        prob = sub.get("problem") or {}
+        cid = prob.get("contestId")
+        idx = prob.get("index")
+        if not cid or not idx:
+            continue
+
+        ts = int(sub.get("creationTimeSeconds") or 0)
+        if ts >= cutoff_60d_ts:
+            day_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            active_days_60d.add(day_str)
+
+        if len(recent_accepted) < 15:
+            recent_accepted.append(
+                {
+                    "contestId": cid,
+                    "index": idx,
+                    "name": prob.get("name", ""),
+                    "rating": prob.get("rating"),
+                    "creationTimeSeconds": ts,
+                    "url": f"https://codeforces.com/problemset/problem/{cid}/{idx}",
+                }
+            )
+
+        key = (cid, idx)
+        if key not in solved_problems:
+            solved_problems[key] = prob
+
+    rating_buckets: Counter[str] = Counter()
+    tag_counter: Counter[str] = Counter()
+    for prob in solved_problems.values():
+        r = prob.get("rating")
+        bucket = str(r) if r else "Unrated"
+        rating_buckets[bucket] += 1
+        for tag in prob.get("tags", []):
+            tag_counter[tag] += 1
+
+    # Sort numeric rating buckets cleanly, keeping Unrated at the end.
+    sorted_buckets = dict(
+        sorted(
+            rating_buckets.items(),
+            key=lambda kv: (1, 0) if kv[0] == "Unrated" else (0, int(kv[0])),
+        )
+    )
+    top_tags = [{"tag": t, "count": c} for t, c in tag_counter.most_common(12)]
+    trimmed_history = [
+        {
+            "contestId": item.get("contestId"),
+            "contestName": item.get("contestName"),
+            "ratingUpdateTimeSeconds": item.get("ratingUpdateTimeSeconds"),
+            "newRating": item.get("newRating"),
+        }
+        for item in rating_history[-40:]
+    ]
+
+    now = utcnow()
+    cache = db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id == user.id).first()
+    if not cache:
+        cache = CodeforcesProfileCache(user_id=user.id, handle=handle)
+        db.add(cache)
+
+    cache.handle = handle
+    cache.rating = info.get("rating")
+    cache.max_rating = info.get("maxRating")
+    cache.rank = info.get("rank")
+    cache.max_rank = info.get("maxRank")
+    cache.avatar_url = _normalize_cf_avatar(info)
+    cache.unique_solved_count = len(solved_problems)
+    cache.rating_history_json = json.dumps(trimmed_history)
+    cache.solved_by_rating_json = json.dumps(sorted_buckets)
+    cache.top_tags_json = json.dumps(top_tags)
+    cache.recent_accepted_json = json.dumps(recent_accepted)
+    cache.active_days_60d_json = json.dumps(sorted(active_days_60d))
+    cache.fetched_at = now
+    db.commit()
+    db.refresh(cache)
+    return cache
+
+
+def get_cf_profile_with_auto_refresh(db: Session, user: User) -> tuple[CodeforcesProfileCache | None, str | None]:
+    """Return cached CF profile, refreshing automatically if older than 30 minutes."""
+    if not user.cf_handle:
+        return None, None
+
+    cache = db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id == user.id).first()
+    needs_refresh = (
+        cache is None
+        or cache.handle.lower() != user.cf_handle.lower()
+        or (utcnow() - cache.fetched_at) > timedelta(minutes=PROFILE_AUTO_REFRESH_MINUTES)
+    )
+    if needs_refresh:
+        try:
+            cache = sync_cf_profile_cache(db, user)
+            return cache, None
+        except CodeforcesAPIError as exc:
+            # Keep stale cache if available so the profile page never crashes on API outages.
+            return cache, str(exc)
+    return cache, None
+
+
+def get_cf_solved_and_attempted(handle: str) -> tuple[set[tuple[int, str]], set[tuple[int, str]]]:
+    """Return (solved_keys, attempted_keys) from full CF submission history for duel problem selection."""
+    submissions = fetch_user_status(handle)
+    solved: set[tuple[int, str]] = set()
+    attempted: set[tuple[int, str]] = set()
+    for sub in submissions:
+        prob = sub.get("problem") or {}
+        cid = prob.get("contestId")
+        idx = prob.get("index")
+        if not cid or not idx:
+            continue
+        key = (int(cid), str(idx))
+        attempted.add(key)
+        if sub.get("verdict") == "OK":
+            solved.add(key)
+    return solved, attempted

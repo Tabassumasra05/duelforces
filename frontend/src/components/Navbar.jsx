@@ -1,18 +1,35 @@
-// Top navigation bar with DuelForces logo, mobile menu, and cold-start indicator.
+// Top navigation bar with DuelForces logo, student search, mobile menu, and cold-start indicator.
 
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
+import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import Logo from "./Logo";
 
 export default function Navbar() {
   const { user, logout, slowWakeup } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
   const navigate = useNavigate();
 
   const handleLogout = async () => {
     await logout();
     navigate("/login");
+  };
+
+  const handleSearch = async (val) => {
+    setSearchTerm(val);
+    if (!val.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    try {
+      const res = await api.get(`/api/users/search?q=${encodeURIComponent(val.trim())}`);
+      setSearchResults(res.slice(0, 6));
+    } catch {
+      setSearchResults([]);
+    }
   };
 
   const navLinkClass = ({ isActive }) =>
@@ -23,14 +40,48 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
       {slowWakeup && (
-        <div className="bg-sky-500/15 border-b border-sky-500/30 px-4 py-1.5 text-center text-xs text-sky-300">
+        <div className="border-b border-sky-500/30 bg-sky-500/15 px-4 py-1.5 text-center text-xs text-sky-300">
           Waking up the backend server... first request on free hosting can take a few seconds.
         </div>
       )}
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-        <Link to={user ? "/arena" : "/"} className="flex items-center">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <Link to={user ? "/arena" : "/"} className="flex shrink-0 items-center">
           <Logo size={32} />
         </Link>
+
+        {/* Student search (authenticated) */}
+        {user && (
+          <div className="relative hidden flex-1 max-w-xs md:block">
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="Search name, @user, CF/LC handle..."
+              className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+            />
+            {searchResults.length > 0 && (
+              <div className="absolute left-0 right-0 top-full z-40 mt-1 rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+                {searchResults.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm("");
+                      setSearchResults([]);
+                      navigate(`/u/${s.username}`);
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-slate-800"
+                  >
+                    <span className="font-medium text-white">
+                      {s.full_name} <span className="text-slate-400">@{s.username}</span>
+                    </span>
+                    <span className="text-sky-400">{s.cf_handle || s.lc_username || ""}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Desktop links */}
         <nav className="hidden items-center gap-1 md:flex">
