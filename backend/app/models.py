@@ -302,3 +302,19 @@ class UserBadge(Base):
     description = Column(String(255), nullable=False)
     duel_id = Column(Integer, ForeignKey("duels.id", ondelete="SET NULL"), nullable=True)
     earned_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class MockEvent(Base):
+    """Dev-only simulated CF/LC submissions and LC bio tokens when MOCK_MODE=true."""
+
+    __tablename__ = "mock_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    platform = Column(String(16), index=True, nullable=False)  # codeforces or leetcode
+    handle = Column(String(64), index=True, nullable=False)
+    event_type = Column(String(32), nullable=False)  # submission or bio_token
+    problem_key = Column(String(255), nullable=True)  # "1001:A" or "two-sum"
+    verdict = Column(String(32), nullable=True)  # OK, COMPILATION_ERROR, WRONG_ANSWER
+    payload_text = Column(String(255), nullable=True)  # e.g. LC bio token
+    event_ts = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)

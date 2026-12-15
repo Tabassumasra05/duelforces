@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import Logo from "./Logo";
 
 export default function Navbar() {
-  const { user, logout, slowWakeup } = useAuth();
+  const { user, logout, slowWakeup, mockMode } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -63,6 +63,16 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
+      {mockMode && (
+        <div className="border-b border-amber-500/30 bg-amber-500/15 px-4 py-1 text-center text-xs font-medium text-amber-300">
+          MOCK MODE ACTIVE (Simulated Codeforces & LeetCode APIs) —{" "}
+          {user && (
+            <Link to="/dev/mock" className="underline hover:text-white">
+              Open Dev Simulator
+            </Link>
+          )}
+        </div>
+      )}
       {slowWakeup && (
         <div className="border-b border-sky-500/30 bg-sky-500/15 px-4 py-1.5 text-center text-xs text-sky-300">
           Waking up the backend server... first request on free hosting can take a few seconds.

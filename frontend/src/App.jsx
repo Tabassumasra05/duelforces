@@ -11,6 +11,7 @@ import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import LeaderboardsPage from "./pages/LeaderboardsPage";
 import LoginPage from "./pages/LoginPage";
+import MockDevPage from "./pages/MockDevPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
 import ProfilePage from "./pages/ProfilePage";
@@ -47,6 +48,14 @@ export default function App() {
                 element={
                   <ProtectedRoute adminOnly>
                     <AdminPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dev/mock"
+                element={
+                  <ProtectedRoute>
+                    <MockDevPage />
                   </ProtectedRoute>
                 }
               />
