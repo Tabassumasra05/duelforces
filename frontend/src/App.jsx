@@ -5,10 +5,12 @@ import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
 import AdminPage from "./pages/AdminPage";
+import ArenaPage from "./pages/ArenaPage";
 import DuelPage from "./pages/DuelPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
+import NotificationsPage from "./pages/NotificationsPage";
 import PlaceholderPage from "./pages/PlaceholderPage";
 import ProfilePage from "./pages/ProfilePage";
 import SettingsPage from "./pages/SettingsPage";
@@ -51,10 +53,15 @@ export default function App() {
                 path="/arena"
                 element={
                   <ProtectedRoute>
-                    <PlaceholderPage
-                      title="Duel Arena"
-                      subtitle="Discover IIITA students, send 1v1 challenges, accept open duels, and watch live battles."
-                    />
+                    <ArenaPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/notifications"
+                element={
+                  <ProtectedRoute>
+                    <NotificationsPage />
                   </ProtectedRoute>
                 }
               />

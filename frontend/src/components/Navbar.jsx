@@ -1,6 +1,6 @@
 // Top navigation bar with DuelForces logo, student search, mobile menu, and cold-start indicator.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -11,7 +11,31 @@ export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const navigate = useNavigate();
+
+  // Poll unread notifications every 15 seconds while logged in.
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    const poll = async () => {
+      try {
+        const res = await api.get("/api/notifications");
+        if (active) setUnreadCount(res.unread_count || 0);
+      } catch {
+        // Ignore transient poll errors.
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [user]);
 
   const handleLogout = async () => {
     await logout();
@@ -96,6 +120,14 @@ export default function Navbar() {
               <NavLink to={`/u/${user.username}`} className={navLinkClass}>
                 Profile
               </NavLink>
+              <NavLink to="/notifications" className={navLinkClass}>
+                Alerts
+                {unreadCount > 0 && (
+                  <span className="ml-1.5 rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                    {unreadCount}
+                  </span>
+                )}
+              </NavLink>
               <NavLink to="/settings" className={navLinkClass}>
                 Settings
               </NavLink>
@@ -155,6 +187,9 @@ export default function Navbar() {
                 </NavLink>
                 <NavLink to={`/u/${user.username}`} onClick={() => setMenuOpen(false)} className={navLinkClass}>
                   Profile
+                </NavLink>
+                <NavLink to="/notifications" onClick={() => setMenuOpen(false)} className={navLinkClass}>
+                  Alerts {unreadCount > 0 ? `(${unreadCount})` : ""}
                 </NavLink>
                 <NavLink to="/settings" onClick={() => setMenuOpen(false)} className={navLinkClass}>
                   Settings

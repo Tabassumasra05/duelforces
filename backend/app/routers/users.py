@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_current_user, is_admin_user
-from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, User, UserReport
+from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, LeetCodeProfileCache, User, UserReport
 from app.routers.codeforces import _serialize_cf_cache
 from app.routers.leetcode import serialize_lc_cache
 from app.schemas import (
@@ -217,6 +217,69 @@ def delete_my_account(
     db.commit()
     clear_auth_cookie(response)
     return {"message": "Your account has been deleted."}
+
+
+@router.get("/discover")
+def discover_students(
+    q: str = Query(default="", max_length=64),
+    branch: str = Query(default=""),
+    academic_year: int | None = Query(default=None, ge=1, le=4),
+    cf_min: int | None = Query(default=None),
+    cf_max: int | None = Query(default=None),
+    duel_min: int | None = Query(default=None),
+    duel_max: int | None = Query(default=None),
+    viewer: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """Discover IIITA students for the Duel Arena with branch, year, CF rating, and duel Elo filters."""
+    query = db.query(User).filter(User.is_verified == True, User.is_banned == False, User.id != viewer.id)  # noqa: E712
+
+    term = q.strip().lower()
+    if term:
+        pattern = f"%{term}%"
+        query = query.filter(
+            or_(
+                User.username.ilike(pattern),
+                User.full_name.ilike(pattern),
+                User.cf_handle.ilike(pattern),
+                User.lc_username.ilike(pattern),
+            )
+        )
+    if branch.strip():
+        query = query.filter(User.branch.ilike(branch.strip()))
+    if duel_min is not None:
+        query = query.filter(User.duel_rating >= duel_min)
+    if duel_max is not None:
+        query = query.filter(User.duel_rating <= duel_max)
+
+    students = query.order_by(User.duel_rating.desc(), User.username.asc()).limit(100).all()
+    if not students:
+        return []
+
+    uids = [u.id for u in students]
+    cf_map = {c.user_id: c for c in db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id.in_(uids)).all()}
+    lc_map = {c.user_id: c for c in db.query(LeetCodeProfileCache).filter(LeetCodeProfileCache.user_id.in_(uids)).all()}
+
+    results = []
+    for u in students:
+        ay = calculate_academic_year(u.admission_year)
+        if academic_year is not None and ay != academic_year:
+            continue
+        cf_c = cf_map.get(u.id)
+        lc_c = lc_map.get(u.id)
+        cf_rating = cf_c.rating if cf_c else None
+        if cf_min is not None and (cf_rating is None or cf_rating < cf_min):
+            continue
+        if cf_max is not None and (cf_rating is None or cf_rating > cf_max):
+            continue
+
+        pub = to_public_user_out(u, cf_avatar_url=cf_c.avatar_url if cf_c else None).model_dump()
+        pub["cf_rating"] = cf_rating
+        pub["cf_rank"] = cf_c.rank if cf_c else None
+        pub["lc_solved"] = lc_c.total_solved if lc_c else 0
+        results.append(pub)
+
+    return results
 
 
 @router.get("/search", response_model=list[PublicUserOut])

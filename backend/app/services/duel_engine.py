@@ -14,6 +14,7 @@ from app.models import (
     DuelProblem,
     DuelRatingHistory,
     LeetCodeProblem,
+    Notification,
     User,
 )
 from app.services import codeforces_service, leetcode_service
@@ -202,6 +203,17 @@ def create_duel_challenge(
     db.add(duel)
     db.commit()
     db.refresh(duel)
+    if opponent is not None:
+        db.add(
+            Notification(
+                user_id=opponent.id,
+                kind="invite",
+                title=f"Duel Challenge from @{challenger.username}",
+                body=f"{platform.upper()} • {problem_count} problem(s) • {duration_minutes}m",
+                link=f"/duels/{duel.id}",
+            )
+        )
+        db.commit()
     return duel
 
 
@@ -405,6 +417,16 @@ def accept_duel(db: Session, duel: Duel, acceptor: User) -> Duel:
 
     db.commit()
     db.refresh(duel)
+    db.add(
+        Notification(
+            user_id=challenger.id,
+            kind="duel_ready",
+            title=f"@{acceptor.username} accepted Duel #{duel.id}",
+            body="Problems selected! Press Ready within 3 minutes to start the timer.",
+            link=f"/duels/{duel.id}",
+        )
+    )
+    db.commit()
     return duel
 
 
@@ -594,6 +616,24 @@ def finalize_duel(db: Session, duel: Duel, forfeit_winner_id: int | None = None)
     duel.status = "completed"
     duel.completed_at = utcnow()
     _apply_elo_and_stats(db, duel)
+    challenger = db.query(User).filter(User.id == duel.challenger_id).first()
+    opponent = db.query(User).filter(User.id == duel.opponent_id).first()
+    if challenger and opponent:
+        if duel.is_draw:
+            res_text = f"Duel #{duel.id} ended in a Draw."
+        else:
+            win_u = challenger if duel.winner_id == challenger.id else opponent
+            res_text = f"@{win_u.username} won Duel #{duel.id}!"
+        for uid in (challenger.id, opponent.id):
+            db.add(
+                Notification(
+                    user_id=uid,
+                    kind="duel_result",
+                    title=f"Duel #{duel.id} Completed",
+                    body=res_text,
+                    link=f"/duels/{duel.id}",
+                )
+            )
     db.commit()
     db.refresh(duel)
     return []

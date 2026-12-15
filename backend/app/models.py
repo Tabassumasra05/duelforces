@@ -272,3 +272,18 @@ class DuelRatingHistory(Base):
     rating = Column(Integer, nullable=False)
     delta = Column(Integer, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class Notification(Base):
+    """In-app notifications for duel invitations, match results, and earned badges."""
+
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind = Column(String(32), nullable=False)  # invite, duel_ready, duel_result, badge
+    title = Column(String(160), nullable=False)
+    body = Column(String(400), nullable=False)
+    link = Column(String(255), nullable=True)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
