@@ -231,7 +231,7 @@ export default function ChallengeForm({
               required={!isOpen}
               value={opponentUsername}
               onChange={(e) => setOpponentUsername(e.target.value)}
-              placeholder="e.g. asra05"
+              placeholder="e.g. username"
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
