@@ -3,18 +3,19 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-import app.models  # noqa: F401  # Register all ORM models before create_all runs.
+import app.models  # noqa: F401  # Register all ORM models before schema sync runs.
 from app.config import Settings, settings
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal, engine
 from app.routers import admin, auth, codeforces, duels, leaderboards, leetcode, matchmaking, mock_dev, notifications, rooms, users
+from app.schema_sync import ensure_schema_synced
 from app.services import live_sync_service
 
 
 def create_app(app_settings: Settings = settings, init_db: bool = True) -> FastAPI:
     """Build and configure the FastAPI app (parameterized so tests can verify production mode)."""
     if init_db:
-        # Create database tables automatically on startup (safe for local SQLite & fresh Neon Postgres).
-        Base.metadata.create_all(bind=engine)
+        # Sync missing tables, columns, and indexes automatically on startup without dropping data.
+        ensure_schema_synced(engine)
 
     application = FastAPI(
         title="DuelForces API",

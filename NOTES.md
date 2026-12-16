@@ -16,6 +16,7 @@ This document explains how every part of DuelForces works, why key design decisi
 - `config.py`: Loads `.env` and validates `JWT_SECRET` (refuses to boot if `< 32` characters).
 - `disposable_domains.py`: Blocked disposable email domains list for signup anti-spam.
 - `database.py`: SQLAlchemy engine + `SessionLocal` + `utcnow()` (naive UTC timestamps for SQLite & PostgreSQL parity).
+- `schema_sync.py`: Automatic non-destructive startup schema sync (`ensure_schema_synced`) that creates missing tables/indexes and runs `ALTER TABLE ... ADD COLUMN` for missing columns on existing SQLite and PostgreSQL databases.
 - `models.py`: SQLAlchemy models:
   - Auth & Moderation: `User`, `PasswordResetToken`, `RateLimitEvent`, `UserReport`
   - Platforms & Caches: `HandleVerification`, `CodeforcesProfileCache`, `CodeforcesProblem`, `LeetCodeProfileCache`, `LeetCodeProblem`, `CacheMeta`
@@ -124,9 +125,18 @@ For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a min
 
 ---
 
-## 7. Known Limitations
+### Automatic Startup Schema Sync (`schema_sync.py`)
+- SQLAlchemy's `Base.metadata.create_all()` creates brand-new tables, **but does not add new columns or indexes to existing tables** when new features ship to an existing Neon PostgreSQL or local SQLite database.
+- On every startup (`main.py`), `ensure_schema_synced(engine)` inspects live tables and compares them against `Base.metadata`:
+  1. Creates any missing tables (such as `global_sync_state`) via `create_all`.
+  2. Adds any missing columns with safe default values (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on PostgreSQL; checked `ALTER TABLE ... ADD COLUMN` on SQLite) so existing rows and `NOT NULL` constraints never fail.
+  3. Creates any missing indexes with `CREATE INDEX IF NOT EXISTS`.
+  4. Logs every created table, column, and index (`[duelforces.schema] INFO: ...`) and **never drops or deletes existing data**.
 
+---
+
+## 7. Known Limitations
 1. **LeetCode Partial History**: Public GraphQL only returns ~20 recent accepted submissions, mitigated by `READY_CHECK` + 2 LeetCode re-rolls per player.
 2. **LeetCode Attempt Tracking**: LeetCode does not expose failed/non-AC attempts publicly, so LeetCode problems show `Not tried` or `Solved` (whereas Codeforces also shows `Attempted`).
 3. **LeetCode Public GraphQL Fragility**: External rate limits or schema shifts gracefully fall back to `"LeetCode data unavailable"` using cached stats.
-4. **Database Schema Migrations**: Uses `SQLAlchemy` `create_all` for simplicity; schema changes in production should use Alembic or a fresh DB.
+4. **Destructive Schema Changes**: `schema_sync.py` automatically handles additive changes (new tables, new columns, new indexes); destructive changes like renaming/dropping columns or changing column types would require Alembic or explicit migration SQL.
