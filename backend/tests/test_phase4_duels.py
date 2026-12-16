@@ -8,14 +8,12 @@ from app.models import CodeforcesProblem, Duel, LeetCodeProblem, User
 from app.services import codeforces_service, leetcode_service
 
 
-def _create_verified_player(client, captured_otps, db_session, email, username, cf_handle=None, lc_username=None):
+def _create_verified_player(client, db_session, email, username, cf_handle=None, lc_username=None):
     reg = client.post(
         "/api/auth/register",
-        json={"full_name": username, "username": username, "email": email, "password": "Password1"},
+        json={"full_name": username, "username": username, "email": email, "password": "Password1", "confirm_password": "Password1"},
     )
     assert reg.status_code == 201, reg.text
-    otp = [o["code"] for o in captured_otps if o["email"] == email][-1]
-    client.post("/api/auth/verify-otp", json={"email": email, "otp": otp})
     u = db_session.query(User).filter(User.username == username).first()
     u.cf_handle = cf_handle
     u.lc_username = lc_username
@@ -50,10 +48,10 @@ def _seed_lc_problems(db_session):
     db_session.commit()
 
 
-def test_duration_validation_and_limits_and_expiry(client, captured_otps, db_session):
-    _create_verified_player(client, captured_otps, db_session, "iit2025001@iiita.ac.in", "player1", cf_handle="cf_p1")
+def test_duration_validation_and_limits_and_expiry(client, db_session):
+    _create_verified_player(client, db_session, "p1@example.com", "player1", cf_handle="cf_p1")
     client.post("/api/auth/logout")
-    _create_verified_player(client, captured_otps, db_session, "iit2025002@iiita.ac.in", "player2", cf_handle="cf_p2")
+    _create_verified_player(client, db_session, "p2@example.com", "player2", cf_handle="cf_p2")
 
     # Invalid durations (9, 181, 30.5)
     for bad_dur in [9, 181]:
@@ -90,16 +88,16 @@ def test_duration_validation_and_limits_and_expiry(client, captured_otps, db_ses
     d0.invite_expires_at = utcnow() - timedelta(minutes=1)
     db_session.commit()
 
-    client.post("/api/auth/login", json={"email": "iit2025001@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "player1", "password": "Password1"})
     exp_accept = client.post(f"/api/duels/{duel_ids[0]}/accept")
     assert exp_accept.status_code == 400
     assert "expired" in exp_accept.json()["detail"].lower()
 
 
-def test_cf_selection_and_timestamp_scoring_and_elo(client, captured_otps, db_session, monkeypatch):
-    _create_verified_player(client, captured_otps, db_session, "iit2025010@iiita.ac.in", "alice", cf_handle="cf_alice")
+def test_cf_selection_and_timestamp_scoring_and_elo(client, db_session, monkeypatch):
+    _create_verified_player(client, db_session, "alice@example.com", "alice", cf_handle="cf_alice")
     client.post("/api/auth/logout")
-    _create_verified_player(client, captured_otps, db_session, "iit2025011@iiita.ac.in", "bob", cf_handle="cf_bob")
+    _create_verified_player(client, db_session, "bob@example.com", "bob", cf_handle="cf_bob")
     _seed_cf_problems(db_session)
 
     monkeypatch.setattr(codeforces_service, "ensure_cf_problemset_cached", lambda db, force=False: None)
@@ -130,14 +128,14 @@ def test_cf_selection_and_timestamp_scoring_and_elo(client, captured_otps, db_se
     assert r.status_code == 201
     duel_id = r.json()["id"]
 
-    client.post("/api/auth/login", json={"email": "iit2025010@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "alice", "password": "Password1"})
     acc = client.post(f"/api/duels/{duel_id}/accept")
     assert acc.status_code == 200, acc.text
     assert acc.json()["problems"][0]["problem_key"] == "200:B"
 
     # Both ready up
     assert client.post(f"/api/duels/{duel_id}/ready").status_code == 200
-    client.post("/api/auth/login", json={"email": "iit2025011@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "bob", "password": "Password1"})
     ready2 = client.post(f"/api/duels/{duel_id}/ready")
     assert ready2.json()["status"] == "active"
 
@@ -171,10 +169,10 @@ def test_cf_selection_and_timestamp_scoring_and_elo(client, captured_otps, db_se
     assert bob_user.duel_rating == 1184
 
 
-def test_lc_exclusion_reroll_limits_and_ready_timeout(client, captured_otps, db_session, monkeypatch):
-    _create_verified_player(client, captured_otps, db_session, "iit2025020@iiita.ac.in", "lc1", lc_username="lc_u1")
+def test_lc_exclusion_reroll_limits_and_ready_timeout(client, db_session, monkeypatch):
+    _create_verified_player(client, db_session, "lc1@example.com", "lc1", lc_username="lc_u1")
     client.post("/api/auth/logout")
-    _create_verified_player(client, captured_otps, db_session, "iit2025021@iiita.ac.in", "lc2", lc_username="lc_u2")
+    _create_verified_player(client, db_session, "lc2@example.com", "lc2", lc_username="lc_u2")
     _seed_lc_problems(db_session)
 
     monkeypatch.setattr(leetcode_service, "ensure_lc_problemset_cached", lambda db, force=False: None)
@@ -197,7 +195,7 @@ def test_lc_exclusion_reroll_limits_and_ready_timeout(client, captured_otps, db_
     )
     duel_id = c.json()["id"]
 
-    client.post("/api/auth/login", json={"email": "iit2025020@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "lc1", "password": "Password1"})
     acc = client.post(f"/api/duels/{duel_id}/accept").json()
     prob = acc["problems"][0]
     assert prob["problem_key"] not in ("solved-recent", "paid-only")
@@ -218,10 +216,10 @@ def test_lc_exclusion_reroll_limits_and_ready_timeout(client, captured_otps, db_
     assert detail["status"] == "cancelled"
 
 
-def test_mix_scoring_tiebreak_and_draw(client, captured_otps, db_session, monkeypatch):
-    _create_verified_player(client, captured_otps, db_session, "iit2025030@iiita.ac.in", "mix1", cf_handle="cf_m1", lc_username="lc_m1")
+def test_mix_scoring_tiebreak_and_draw(client, db_session, monkeypatch):
+    _create_verified_player(client, db_session, "mix1@example.com", "mix1", cf_handle="cf_m1", lc_username="lc_m1")
     client.post("/api/auth/logout")
-    _create_verified_player(client, captured_otps, db_session, "iit2025031@iiita.ac.in", "mix2", cf_handle="cf_m2", lc_username="lc_m2")
+    _create_verified_player(client, db_session, "mix2@example.com", "mix2", cf_handle="cf_m2", lc_username="lc_m2")
     _seed_cf_problems(db_session)
     _seed_lc_problems(db_session)
 
@@ -249,10 +247,10 @@ def test_mix_scoring_tiebreak_and_draw(client, captured_otps, db_session, monkey
     assert c.status_code == 201
     duel_id = c.json()["id"]
 
-    client.post("/api/auth/login", json={"email": "iit2025030@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "mix1", "password": "Password1"})
     client.post(f"/api/duels/{duel_id}/accept")
     client.post(f"/api/duels/{duel_id}/ready")
-    client.post("/api/auth/login", json={"email": "iit2025031@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "mix2", "password": "Password1"})
     client.post(f"/api/duels/{duel_id}/ready")
 
     d = db_session.query(Duel).filter(Duel.id == duel_id).first()

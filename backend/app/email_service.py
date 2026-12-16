@@ -1,4 +1,4 @@
-"""Email delivery for OTPs via SMTP, with a dev-mode console log fallback."""
+"""Email delivery for password reset links via SMTP, with a dev-mode console log fallback."""
 
 import logging
 import smtplib
@@ -9,27 +9,24 @@ from app.config import settings
 logger = logging.getLogger("duelforces.email")
 
 
-def send_otp_email(to_email: str, code: str, purpose: str) -> None:
-    """Send a 6-digit OTP email, or print it to backend logs if SMTP is not configured."""
-    action_label = "verify your DuelForces account" if purpose == "register" else "reset your DuelForces password"
-
+def send_password_reset_email(to_email: str, reset_link: str) -> None:
+    """Send a one-time password reset link by email, or log it when SMTP is not configured."""
     if not settings.smtp_host:
-        # In local development without SMTP, logging the OTP lets us test the full flow easily.
-        logger.warning("[DEV OTP] Email=%s | Purpose=%s | Code=%s", to_email, purpose, code)
-        print(f"[DEV OTP] Email={to_email} | Purpose={purpose} | Code={code}", flush=True)
+        logger.warning("[DEV RESET LINK] Email=%s | Link=%s", to_email, reset_link)
+        print(f"[DEV RESET LINK] Email={to_email} | Link={reset_link}", flush=True)
         return
 
     msg = EmailMessage()
-    msg["Subject"] = "DuelForces Verification Code" if purpose == "register" else "DuelForces Password Reset Code"
+    msg["Subject"] = "DuelForces Password Reset Link"
     msg["From"] = settings.smtp_from
     msg["To"] = to_email
     msg.set_content(
         f"Hi,\n\n"
-        f"Use the 6-digit code below to {action_label}:\n\n"
-        f"    {code}\n\n"
-        f"This code expires in 10 minutes.\n"
+        f"Click the one-time link below to reset your DuelForces password:\n\n"
+        f"    {reset_link}\n\n"
+        f"This link expires in 30 minutes.\n"
         f"If you did not request this, you can safely ignore this email.\n\n"
-        f"- DuelForces (IIIT Allahabad)"
+        f"- DuelForces"
     )
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:

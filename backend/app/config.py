@@ -39,7 +39,7 @@ class Settings:
         self.smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
         self.smtp_user: str = os.getenv("SMTP_USER", "").strip()
         self.smtp_password: str = os.getenv("SMTP_PASSWORD", "").strip()
-        self.smtp_from: str = os.getenv("SMTP_FROM", "DuelForces <noreply@iiita.ac.in>").strip()
+        self.smtp_from: str = os.getenv("SMTP_FROM", "DuelForces <noreply@duelforces.dev>").strip()
 
         self.mock_mode: bool = os.getenv("MOCK_MODE", "false").lower() == "true"
 

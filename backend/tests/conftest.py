@@ -47,12 +47,12 @@ def client():
 
 
 @pytest.fixture()
-def captured_otps(monkeypatch):
-    """Capture OTP codes sent via email_service without needing SMTP."""
+def captured_reset_links(monkeypatch):
+    """Capture password reset links sent via email_service without needing SMTP."""
     sent = []
 
-    def fake_send(to_email: str, code: str, purpose: str) -> None:
-        sent.append({"email": to_email, "code": code, "purpose": purpose})
+    def fake_send(to_email: str, reset_link: str) -> None:
+        sent.append({"email": to_email, "link": reset_link})
 
-    monkeypatch.setattr(auth_router, "send_otp_email", fake_send)
+    monkeypatch.setattr(auth_router, "send_password_reset_email", fake_send)
     return sent

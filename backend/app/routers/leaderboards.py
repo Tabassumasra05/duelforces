@@ -6,24 +6,25 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_active_user
 from app.models import CodeforcesProfileCache, Duel, LeetCodeProfileCache, User
-from app.security import calculate_academic_year
 
 router = APIRouter(prefix="/api/leaderboards", tags=["leaderboards"])
 
 
 @router.get("/coding")
 def coding_activity_leaderboard(
-    branch: str = Query(default=""),
-    academic_year: int | None = Query(default=None, ge=1, le=4),
+    institute: str = Query(default=""),
+    country: str = Query(default=""),
     sort_by: str = Query(default="combined"),
     order: str = Query(default="desc"),
     viewer: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """Rank verified students by combined solved count (CF unique solved + LC solved)."""
+    """Rank verified players by combined solved count (CF unique solved + LC solved)."""
     query = db.query(User).filter(User.is_verified == True, User.is_banned == False)  # noqa: E712
-    if branch.strip():
-        query = query.filter(User.branch.ilike(branch.strip()))
+    if institute.strip():
+        query = query.filter(User.institute.ilike(f"%{institute.strip()}%"))
+    if country.strip():
+        query = query.filter(User.country.ilike(f"%{country.strip()}%"))
     users = query.all()
 
     uids = [u.id for u in users]
@@ -38,9 +39,6 @@ def coding_activity_leaderboard(
 
     rows = []
     for u in users:
-        ay = calculate_academic_year(u.admission_year)
-        if academic_year is not None and ay != academic_year:
-            continue
         cf_c = cf_map.get(u.id)
         lc_c = lc_map.get(u.id)
         cf_solved = cf_c.unique_solved_count if cf_c else 0
@@ -54,8 +52,8 @@ def coding_activity_leaderboard(
                 "user_id": u.id,
                 "username": u.username,
                 "full_name": u.full_name,
-                "branch": u.branch,
-                "academic_year": ay,
+                "institute": u.institute,
+                "country": u.country,
                 "cf_solved": cf_solved,
                 "cf_rating": cf_rating,
                 "lc_solved": lc_solved,
@@ -82,16 +80,18 @@ def coding_activity_leaderboard(
 
 @router.get("/duel")
 def duel_leaderboard(
-    branch: str = Query(default=""),
-    academic_year: int | None = Query(default=None, ge=1, le=4),
+    institute: str = Query(default=""),
+    country: str = Query(default=""),
     platform: str = Query(default="all"),
     viewer: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """Rank verified students by Duel Elo (minimum 3 completed rated duels required)."""
+    """Rank verified players by Duel Elo (minimum 3 completed rated games required)."""
     query = db.query(User).filter(User.is_verified == True, User.is_banned == False)  # noqa: E712
-    if branch.strip():
-        query = query.filter(User.branch.ilike(branch.strip()))
+    if institute.strip():
+        query = query.filter(User.institute.ilike(f"%{institute.strip()}%"))
+    if country.strip():
+        query = query.filter(User.country.ilike(f"%{country.strip()}%"))
     users = query.all()
     user_map = {u.id: u for u in users}
 
@@ -121,9 +121,6 @@ def duel_leaderboard(
 
     rows = []
     for u in users:
-        ay = calculate_academic_year(u.admission_year)
-        if academic_year is not None and ay != academic_year:
-            continue
         if rated_counts.get(u.id, 0) < 3:
             continue
         st = plat_stats[u.id]
@@ -134,8 +131,8 @@ def duel_leaderboard(
                 "user_id": u.id,
                 "username": u.username,
                 "full_name": u.full_name,
-                "branch": u.branch,
-                "academic_year": ay,
+                "institute": u.institute,
+                "country": u.country,
                 "played": played,
                 "wins": st["wins"],
                 "losses": st["losses"],

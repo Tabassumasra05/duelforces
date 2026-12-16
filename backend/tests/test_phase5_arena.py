@@ -4,7 +4,7 @@ from app.models import CodeforcesProfileCache, CodeforcesProblem, User
 from app.services import codeforces_service
 
 
-def _signup_verify(client, captured_otps, db_session, email, username, branch="IT", year=2025, cf_handle=None, cf_rating=None):
+def _signup_verify(client, db_session, email, username, institute="IIIT Allahabad", country="India", cf_handle=None, cf_rating=None):
     reg = client.post(
         "/api/auth/register",
         json={
@@ -12,13 +12,12 @@ def _signup_verify(client, captured_otps, db_session, email, username, branch="I
             "username": username,
             "email": email,
             "password": "Password1",
-            "branch": branch,
-            "admission_year": year,
+            "confirm_password": "Password1",
+            "institute": institute,
+            "country": country,
         },
     )
     assert reg.status_code == 201
-    otp = [o["code"] for o in captured_otps if o["email"] == email][-1]
-    client.post("/api/auth/verify-otp", json={"email": email, "otp": otp})
     u = db_session.query(User).filter(User.username == username).first()
     if cf_handle:
         u.cf_handle = cf_handle
@@ -28,13 +27,13 @@ def _signup_verify(client, captured_otps, db_session, email, username, branch="I
     return u
 
 
-def test_discover_open_challenge_and_notifications(client, captured_otps, db_session, monkeypatch):
-    _signup_verify(client, captured_otps, db_session, "iit2025001@iiita.ac.in", "arjun1", branch="IT", year=2025, cf_handle="cf_arjun", cf_rating=1450)
+def test_discover_open_challenge_and_notifications(client, db_session, monkeypatch):
+    _signup_verify(client, db_session, "arjun@example.com", "arjun1", institute="IIT Bombay", country="India", cf_handle="cf_arjun", cf_rating=1450)
     client.post("/api/auth/logout")
-    _signup_verify(client, captured_otps, db_session, "iec2024002@iiita.ac.in", "riya2", branch="ECE", year=2024, cf_handle="cf_riya", cf_rating=1150)
+    _signup_verify(client, db_session, "riya@example.com", "riya2", institute="MIT", country="USA", cf_handle="cf_riya", cf_rating=1150)
 
-    # Filter by branch=IT and cf_min=1300 finds arjun1
-    disc = client.get("/api/users/discover?branch=IT&cf_min=1300").json()
+    # Filter by institute=Bombay and cf_min=1300 finds arjun1
+    disc = client.get("/api/users/discover?institute=Bombay&cf_min=1300").json()
     assert len(disc) == 1
     assert disc[0]["username"] == "arjun1"
 
@@ -57,12 +56,12 @@ def test_discover_open_challenge_and_notifications(client, captured_otps, db_ses
     assert open_list[0]["id"] == duel_id
 
     # arjun1 accepts open challenge -> appears on Live Now, riya2 gets notification
-    client.post("/api/auth/login", json={"email": "iit2025001@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "arjun1", "password": "Password1"})
     acc = client.post(f"/api/duels/{duel_id}/accept")
     assert acc.status_code == 200
     assert len(client.get("/api/duels/live").json()) == 1
 
-    client.post("/api/auth/login", json={"email": "iec2024002@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "riya2", "password": "Password1"})
     notifs = client.get("/api/notifications").json()
     assert notifs["unread_count"] >= 1
     assert client.post("/api/notifications/read-all").status_code == 200

@@ -6,7 +6,6 @@ import { api } from "../api/client";
 import Avatar from "../components/Avatar";
 import ChallengeForm from "../components/ChallengeForm";
 import { useAuth } from "../context/AuthContext";
-import { formatAcademicYear } from "../utils/iiita";
 import { formatIST } from "../utils/time";
 
 export default function ArenaPage() {
@@ -18,8 +17,8 @@ export default function ArenaPage() {
 
   // Discover filters
   const [q, setQ] = useState("");
-  const [branch, setBranch] = useState("");
-  const [year, setYear] = useState("");
+  const [institute, setInstitute] = useState("");
+  const [country, setCountry] = useState("");
   const [cfMin, setCfMin] = useState("");
   const [cfMax, setCfMax] = useState("");
   const [duelMin, setDuelMin] = useState("");
@@ -40,15 +39,15 @@ export default function ArenaPage() {
   const loadDiscover = useCallback(async () => {
     const params = new URLSearchParams();
     if (q.trim()) params.set("q", q.trim());
-    if (branch.trim()) params.set("branch", branch.trim());
-    if (year) params.set("academic_year", year);
+    if (institute.trim()) params.set("institute", institute.trim());
+    if (country.trim()) params.set("country", country.trim());
     if (cfMin) params.set("cf_min", cfMin);
     if (cfMax) params.set("cf_max", cfMax);
     if (duelMin) params.set("duel_min", duelMin);
     if (duelMax) params.set("duel_max", duelMax);
     const data = await api.get(`/api/users/discover?${params.toString()}`);
     setStudents(data);
-  }, [q, branch, year, cfMin, cfMax, duelMin, duelMax]);
+  }, [q, institute, country, cfMin, cfMax, duelMin, duelMax]);
 
   const loadDuels = useCallback(async () => {
     const myParams = new URLSearchParams();
@@ -176,22 +175,18 @@ export default function ArenaPage() {
             />
             <input
               type="text"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              placeholder="Branch (IT/ECE)"
+              value={institute}
+              onChange={(e) => setInstitute(e.target.value)}
+              placeholder="Institute / College"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
             />
-            <select
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
+            <input
+              type="text"
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+              placeholder="Country"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-            >
-              <option value="">All Years</option>
-              <option value="1">1st Year</option>
-              <option value="2">2nd Year</option>
-              <option value="3">3rd Year</option>
-              <option value="4">4th Year</option>
-            </select>
+            />
             <input
               type="number"
               value={cfMin}
@@ -238,7 +233,9 @@ export default function ArenaPage() {
                           {s.full_name}
                         </Link>
                         <p className="text-xs text-slate-400">
-                          @{s.username} • {s.branch || "IIITA"} • {formatAcademicYear(s.academic_year)}
+                          @{s.username}
+                          {s.institute ? ` • ${s.institute}` : ""}
+                          {s.country ? ` • ${s.country}` : ""}
                         </p>
                       </div>
                     </div>

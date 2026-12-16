@@ -20,7 +20,6 @@ from app.schemas import (
     ReportUserRequest,
 )
 from app.security import (
-    calculate_academic_year,
     clear_auth_cookie,
     hash_secret,
     validate_password_strength,
@@ -42,9 +41,8 @@ def to_public_user_out(user: User, cf_avatar_url: str | None = None) -> PublicUs
         id=user.id,
         username=user.username,
         full_name=user.full_name,
-        branch=user.branch,
-        admission_year=user.admission_year,
-        academic_year=calculate_academic_year(user.admission_year),
+        institute=user.institute,
+        country=user.country,
         bio=user.bio,
         cf_handle=user.cf_handle,
         lc_username=user.lc_username,
@@ -82,8 +80,8 @@ def update_my_profile(
 
     user.full_name = payload.full_name.strip()
     user.username = new_username
-    user.branch = payload.branch.strip() if payload.branch and payload.branch.strip() else None
-    user.admission_year = payload.admission_year
+    user.institute = payload.institute.strip() if payload.institute and payload.institute.strip() else None
+    user.country = payload.country.strip() if payload.country and payload.country.strip() else None
     user.bio = payload.bio.strip()
     db.commit()
     db.refresh(user)
@@ -93,9 +91,8 @@ def update_my_profile(
         email=user.email,
         username=user.username,
         full_name=user.full_name,
-        branch=user.branch,
-        admission_year=user.admission_year,
-        academic_year=calculate_academic_year(user.admission_year),
+        institute=user.institute,
+        country=user.country,
         bio=user.bio,
         cf_handle=user.cf_handle,
         lc_username=user.lc_username,
@@ -222,8 +219,8 @@ def delete_my_account(
 @router.get("/discover")
 def discover_students(
     q: str = Query(default="", max_length=64),
-    branch: str = Query(default=""),
-    academic_year: int | None = Query(default=None, ge=1, le=4),
+    institute: str = Query(default=""),
+    country: str = Query(default=""),
     cf_min: int | None = Query(default=None),
     cf_max: int | None = Query(default=None),
     duel_min: int | None = Query(default=None),
@@ -231,7 +228,7 @@ def discover_students(
     viewer: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """Discover IIITA students for the Duel Arena with branch, year, CF rating, and duel Elo filters."""
+    """Discover players for the Duel Arena with institute, country, CF rating, and duel Elo filters."""
     query = db.query(User).filter(User.is_verified == True, User.is_banned == False, User.id != viewer.id)  # noqa: E712
 
     term = q.strip().lower()
@@ -245,8 +242,10 @@ def discover_students(
                 User.lc_username.ilike(pattern),
             )
         )
-    if branch.strip():
-        query = query.filter(User.branch.ilike(branch.strip()))
+    if institute.strip():
+        query = query.filter(User.institute.ilike(f"%{institute.strip()}%"))
+    if country.strip():
+        query = query.filter(User.country.ilike(f"%{country.strip()}%"))
     if duel_min is not None:
         query = query.filter(User.duel_rating >= duel_min)
     if duel_max is not None:
@@ -262,9 +261,6 @@ def discover_students(
 
     results = []
     for u in students:
-        ay = calculate_academic_year(u.admission_year)
-        if academic_year is not None and ay != academic_year:
-            continue
         cf_c = cf_map.get(u.id)
         lc_c = lc_map.get(u.id)
         cf_rating = cf_c.rating if cf_c else None

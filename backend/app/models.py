@@ -7,21 +7,21 @@ from app.database import Base, utcnow
 
 
 class User(Base):
-    """Registered IIIT Allahabad student account."""
+    """Registered DuelForces player account."""
 
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String(255), unique=True, index=True, nullable=False)
-    username = Column(String(32), unique=True, index=True, nullable=False)
+    username = Column(String(20), unique=True, index=True, nullable=False)
     full_name = Column(String(100), nullable=False)
     password_hash = Column(String(255), nullable=False)
 
-    branch = Column(String(32), nullable=True)
-    admission_year = Column(Integer, nullable=True)
+    institute = Column(String(120), nullable=True)
+    country = Column(String(80), nullable=True)
     bio = Column(String(500), default="", nullable=False)
 
-    is_verified = Column(Boolean, default=False, nullable=False)
+    is_verified = Column(Boolean, default=True, nullable=False)
     is_banned = Column(Boolean, default=False, nullable=False)
 
     # Linked competitive programming accounts (one verified handle per platform per account).
@@ -46,16 +46,14 @@ class User(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 
-class OtpCode(Base):
-    """Hashed 6-digit OTP codes for account verification and password resets."""
+class PasswordResetToken(Base):
+    """Hashed one-time password reset tokens (30-minute expiry)."""
 
-    __tablename__ = "otp_codes"
+    __tablename__ = "password_reset_tokens"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(String(255), index=True, nullable=False)
-    purpose = Column(String(32), nullable=False)  # "register" or "reset_password"
-    code_hash = Column(String(255), nullable=False)
-    attempts = Column(Integer, default=0, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
     expires_at = Column(DateTime, nullable=False)
     used = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)

@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
-import { formatAcademicYear } from "../utils/iiita";
 
 export default function SettingsPage() {
   const { user, setUser } = useAuth();
@@ -13,8 +12,8 @@ export default function SettingsPage() {
 
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [username, setUsername] = useState(user?.username || "");
-  const [branch, setBranch] = useState(user?.branch || "");
-  const [admissionYear, setAdmissionYear] = useState(user?.admission_year ? String(user.admission_year) : "");
+  const [institute, setInstitute] = useState(user?.institute || "");
+  const [country, setCountry] = useState(user?.country || "");
   const [bio, setBio] = useState(user?.bio || "");
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -32,8 +31,8 @@ export default function SettingsPage() {
       const updated = await api.put("/api/users/me", {
         full_name: fullName,
         username,
-        branch: branch || null,
-        admission_year: admissionYear ? Number(admissionYear) : null,
+        institute: institute || null,
+        country: country || null,
         bio,
       });
       setUser(updated);
@@ -79,7 +78,9 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">Account Settings</h1>
         <p className="text-sm text-slate-400">
-          Signed in as <span className="text-slate-200">{user?.email}</span> • {formatAcademicYear(user?.academic_year)}
+          Signed in as <span className="text-slate-200">{user?.email}</span>
+          {user?.institute ? ` • ${user.institute}` : ""}
+          {user?.country ? ` • ${user.country}` : ""}
         </p>
       </div>
 
@@ -119,22 +120,22 @@ export default function SettingsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Branch</label>
+            <label className="mb-1 block text-xs font-medium text-slate-300">Institute / College</label>
             <input
               type="text"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
+              value={institute}
+              onChange={(e) => setInstitute(e.target.value)}
+              placeholder="Optional"
               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Admission Year</label>
+            <label className="mb-1 block text-xs font-medium text-slate-300">Country</label>
             <input
-              type="number"
-              min="2000"
-              max="2100"
-              value={admissionYear}
-              onChange={(e) => setAdmissionYear(e.target.value)}
+              type="text"
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+              placeholder="Optional"
               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>

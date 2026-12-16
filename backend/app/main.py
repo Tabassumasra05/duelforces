@@ -12,7 +12,7 @@ Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="DuelForces API",
-    description="1v1 coding duels for IIIT Allahabad",
+    description="1v1 coding duels on Codeforces & LeetCode problems",
     version="0.1.0",
 )
 

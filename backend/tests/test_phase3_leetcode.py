@@ -8,17 +8,16 @@ from app.services import leetcode_service
 from app.services.leetcode_service import LeetCodeAPIError
 
 
-def _signup_login(client, captured_otps, email, username):
-    client.post(
+def _signup_login(client, email, username):
+    res = client.post(
         "/api/auth/register",
-        json={"full_name": f"User {username}", "username": username, "email": email, "password": "Password1"},
+        json={"full_name": f"User {username}", "username": username, "email": email, "password": "Password1", "confirm_password": "Password1"},
     )
-    otp = [o["code"] for o in captured_otps if o["email"] == email][-1]
-    client.post("/api/auth/verify-otp", json={"email": email, "otp": otp})
+    assert res.status_code == 201, res.text
 
 
-def test_lc_verification_and_graceful_fallback(client, captured_otps, monkeypatch, db_session):
-    _signup_login(client, captured_otps, "iit2025063@iiita.ac.in", "asra63")
+def test_lc_verification_and_graceful_fallback(client, monkeypatch, db_session):
+    _signup_login(client, "asra63@example.com", "asra63")
 
     bundle = {
         "username": "asra_lc",
@@ -63,11 +62,11 @@ def test_lc_verification_and_graceful_fallback(client, captured_otps, monkeypatc
 
     # Duplicate LC username blocked for another user
     client.post("/api/auth/logout")
-    _signup_login(client, captured_otps, "iit2025064@iiita.ac.in", "other64")
+    _signup_login(client, "other64@example.com", "other64")
     assert client.post("/api/leetcode/verify/start", json={"username": "asra_lc"}).status_code == 409
 
     # Original user can unlink
-    client.post("/api/auth/login", json={"email": "iit2025063@iiita.ac.in", "password": "Password1"})
+    client.post("/api/auth/login", json={"identifier": "asra63", "password": "Password1"})
     assert client.delete("/api/leetcode/unlink").status_code == 200
     assert client.get("/api/users/asra63/profile").json()["user"]["lc_username"] is None
 

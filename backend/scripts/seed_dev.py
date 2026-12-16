@@ -24,14 +24,16 @@ from app.security import hash_secret  # noqa: E402
 from app.services import badges_service, codeforces_service, duel_engine, leetcode_service, mock_provider  # noqa: E402
 
 DEMO_STUDENTS = [
-    ("iit2025063@iiita.ac.in", "asra63", "Asra Tabassum", "IT", 2025, "asra_cf", "asra_lc"),
-    ("iit2025012@iiita.ac.in", "aarav12", "Aarav Sharma", "IT", 2025, "aarav_cf", "aarav_lc"),
-    ("iec2024019@iiita.ac.in", "diya19", "Diya Verma", "ECE", 2024, "diya_cf", "diya_lc"),
-    ("iib2024008@iiita.ac.in", "kabir08", "Kabir Nair", "IT-BI", 2024, "kabir_cf", "kabir_lc"),
-    ("iit2023041@iiita.ac.in", "meera41", "Meera Iyer", "IT", 2023, "meera_cf", "meera_lc"),
-    ("iec2023027@iiita.ac.in", "rohan27", "Rohan Kulkarni", "ECE", 2023, "rohan_cf", "rohan_lc"),
-    ("iit2026005@iiita.ac.in", "tanya05", "Tanya Gupta", "IT", 2026, "tanya_cf", "tanya_lc"),
-    ("admin@iiita.ac.in", "admin", "IIITA Admin", "IT", 2023, "admin_cf", "admin_lc"),
+    ("asra@example.com", "asra63", "Asra Tabassum", "IIIT Allahabad", "India", "asra_cf", "asra_lc"),
+    ("aarav@example.com", "aarav12", "Aarav Sharma", "IIIT Allahabad", "India", "aarav_cf", "aarav_lc"),
+    ("diya@example.com", "diya19", "Diya Verma", "NIT Trichy", "India", "diya_cf", "diya_lc"),
+    ("kabir@example.com", "kabir08", "Kabir Nair", "IIT Bombay", "India", "kabir_cf", "kabir_lc"),
+    ("meera@example.com", "meera41", "Meera Iyer", "BITS Pilani", "India", "meera_cf", "meera_lc"),
+    ("rohan@example.com", "rohan27", "Rohan Kulkarni", "IIIT Hyderabad", "India", "rohan_cf", "rohan_lc"),
+    ("tanya@example.com", "tanya05", "Tanya Gupta", "DTU", "India", "tanya_cf", "tanya_lc"),
+    ("liam@example.com", "liam99", "Liam Chen", "NUS", "Singapore", "liam_cf", "liam_lc"),
+    ("sophia@example.com", "sophia14", "Sophia Kim", "MIT", "USA", "sophia_cf", "sophia_lc"),
+    ("admin@iiita.ac.in", "admin", "DuelForces Admin", "IIIT Allahabad", "India", "admin_cf", "admin_lc"),
 ]
 
 
@@ -47,15 +49,15 @@ def seed() -> None:
         pw_hash = hash_secret("Password1")
         users: list[User] = []
 
-        for email, username, name, branch, year, cf_h, lc_u in DEMO_STUDENTS:
+        for email, username, name, institute, country, cf_h, lc_u in DEMO_STUDENTS:
             u = User(
                 email=email,
                 username=username,
                 full_name=name,
                 password_hash=pw_hash,
-                branch=branch,
-                admission_year=year,
-                bio=f"{branch} student at IIIT Allahabad.",
+                institute=institute,
+                country=country,
+                bio=f"Competitive programmer from {institute} ({country}).",
                 is_verified=True,
                 cf_handle=cf_h,
                 lc_username=lc_u,

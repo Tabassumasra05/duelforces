@@ -180,7 +180,7 @@ def mock_lc_user_bundle(username: str) -> dict:
     now = utcnow()
     active_days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(0, 10, 2)]
 
-    about_me = f"IIIT Allahabad student ({username}) practicing DSA."
+    about_me = f"Competitive programmer ({username}) practicing DSA."
     recent = [
         {
             "title": "Contains Duplicate",

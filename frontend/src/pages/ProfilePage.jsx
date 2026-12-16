@@ -7,7 +7,6 @@ import Avatar from "../components/Avatar";
 import ChallengeForm from "../components/ChallengeForm";
 import RatingGraph from "../components/RatingGraph";
 import { useAuth } from "../context/AuthContext";
-import { formatAcademicYear } from "../utils/iiita";
 import { formatIST } from "../utils/time";
 
 function getCfRankColor(rank) {
@@ -300,8 +299,7 @@ export default function ProfilePage() {
               )}
             </div>
             <p className="mt-1 text-sm text-slate-400">
-              {user.branch || "IIIT Allahabad"} • {formatAcademicYear(user.academic_year)}
-              {user.admission_year ? ` (Batch ${user.admission_year})` : ""}
+              {user.institute || "Independent"} {user.country ? `• ${user.country}` : ""}
             </p>
             {user.bio && <p className="mt-2 max-w-xl text-sm text-slate-300">{user.bio}</p>}
             <div className="mt-3 flex flex-wrap gap-2 text-xs">

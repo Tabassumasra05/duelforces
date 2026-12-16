@@ -1,23 +1,30 @@
-"""Phase 6 tests: Coding Activity and Duel Elo leaderboards."""
+"""Phase 6 tests: Coding Activity and Duel Elo leaderboards with institute/country filters."""
 
 from app.database import utcnow
 from app.models import CodeforcesProfileCache, Duel, LeetCodeProfileCache, User
 
 
-def _mk_user(client, captured_otps, db_session, email, username, branch="IT", year=2025):
-    client.post(
+def _mk_user(client, db_session, email, username, institute="MIT", country="USA"):
+    res = client.post(
         "/api/auth/register",
-        json={"full_name": username, "username": username, "email": email, "password": "Password1", "branch": branch, "admission_year": year},
+        json={
+            "full_name": username,
+            "username": username,
+            "email": email,
+            "password": "Password1",
+            "confirm_password": "Password1",
+            "institute": institute,
+            "country": country,
+        },
     )
-    otp = [o["code"] for o in captured_otps if o["email"] == email][-1]
-    client.post("/api/auth/verify-otp", json={"email": email, "otp": otp})
+    assert res.status_code == 201
     return db_session.query(User).filter(User.username == username).first()
 
 
-def test_coding_and_duel_leaderboards(client, captured_otps, db_session):
-    u1 = _mk_user(client, captured_otps, db_session, "iit2025001@iiita.ac.in", "coder1", "IT", 2025)
+def test_coding_and_duel_leaderboards(client, db_session):
+    u1 = _mk_user(client, db_session, "c1@example.com", "coder1", "IIIT Allahabad", "India")
     client.post("/api/auth/logout")
-    u2 = _mk_user(client, captured_otps, db_session, "iec2024002@iiita.ac.in", "coder2", "ECE", 2024)
+    u2 = _mk_user(client, db_session, "c2@example.com", "coder2", "NUS", "Singapore")
 
     db_session.add(CodeforcesProfileCache(user_id=u1.id, handle="cf1", rating=1500, unique_solved_count=100))
     db_session.add(LeetCodeProfileCache(user_id=u1.id, username="lc1", total_solved=200, contest_rating=1800.0))
@@ -25,20 +32,21 @@ def test_coding_and_duel_leaderboards(client, captured_otps, db_session):
     db_session.add(LeetCodeProfileCache(user_id=u2.id, username="lc2", total_solved=300, contest_rating=1600.0))
     db_session.commit()
 
-    # coder2 has 350 combined, coder1 has 300 combined -> coder2 ranks #1 by combined
     coding = client.get("/api/leaderboards/coding").json()
     assert coding[0]["username"] == "coder2"
     assert coding[0]["combined_solved"] == 350
     assert coding[0]["is_me"] is True
 
-    # Sort by cf_solved puts coder1 first
+    # Filter by country=India returns coder1
+    india = client.get("/api/leaderboards/coding?country=India").json()
+    assert len(india) == 1
+    assert india[0]["username"] == "coder1"
+
     coding_cf = client.get("/api/leaderboards/coding?sort_by=cf_solved&order=desc").json()
     assert coding_cf[0]["username"] == "coder1"
 
-    # Duel leaderboard requires >= 3 rated duels: initially empty
     assert client.get("/api/leaderboards/duel").json() == []
 
-    # Add 3 completed rated duels between u1 and u2 (2 CF, 1 LC)
     u1.duel_rating = 1245
     u1.best_streak = 2
     u2.duel_rating = 1155

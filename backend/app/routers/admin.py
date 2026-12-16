@@ -7,7 +7,6 @@ from app.database import get_db
 from app.dependencies import get_current_admin, is_admin_user
 from app.models import Duel, User, UserReport
 from app.schemas import AdminUserOut, ReportOut
-from app.security import calculate_academic_year
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -25,9 +24,8 @@ def list_users(
             email=u.email,
             username=u.username,
             full_name=u.full_name,
-            branch=u.branch,
-            admission_year=u.admission_year,
-            academic_year=calculate_academic_year(u.admission_year),
+            institute=u.institute,
+            country=u.country,
             bio=u.bio,
             is_verified=u.is_verified,
             is_banned=u.is_banned,

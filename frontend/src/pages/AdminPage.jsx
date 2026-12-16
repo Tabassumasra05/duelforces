@@ -111,7 +111,7 @@ export default function AdminPage() {
               <tr>
                 <th className="py-2 pr-4">User</th>
                 <th className="py-2 pr-4">Email</th>
-                <th className="py-2 pr-4">Branch / Year</th>
+                <th className="py-2 pr-4">Institute / Country</th>
                 <th className="py-2 pr-4">Status</th>
                 <th className="py-2">Action</th>
               </tr>
@@ -125,7 +125,7 @@ export default function AdminPage() {
                   </td>
                   <td className="py-2.5 pr-4 text-slate-300">{u.email}</td>
                   <td className="py-2.5 pr-4 text-slate-300">
-                    {u.branch || "—"} {u.admission_year || ""}
+                    {u.institute || "—"} {u.country ? `(${u.country})` : ""}
                   </td>
                   <td className="py-2.5 pr-4">
                     {u.is_banned ? (

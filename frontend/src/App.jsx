@@ -13,11 +13,10 @@ import LeaderboardsPage from "./pages/LeaderboardsPage";
 import LoginPage from "./pages/LoginPage";
 import MockDevPage from "./pages/MockDevPage";
 import NotificationsPage from "./pages/NotificationsPage";
-import PlaceholderPage from "./pages/PlaceholderPage";
 import ProfilePage from "./pages/ProfilePage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
 import SettingsPage from "./pages/SettingsPage";
 import SignupPage from "./pages/SignupPage";
-import VerifyOtpPage from "./pages/VerifyOtpPage";
 
 export default function App() {
   return (
@@ -30,9 +29,9 @@ export default function App() {
               {/* Public routes */}
               <Route path="/" element={<LandingPage />} />
               <Route path="/signup" element={<SignupPage />} />
-              <Route path="/verify-otp" element={<VerifyOtpPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
 
               {/* Authenticated routes */}
               <Route

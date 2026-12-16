@@ -3,12 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
-import { formatAcademicYear } from "../utils/iiita";
 
 export default function LeaderboardsPage() {
   const [board, setBoard] = useState("coding"); // coding | duel
-  const [branch, setBranch] = useState("");
-  const [year, setYear] = useState("");
+  const [institute, setInstitute] = useState("");
+  const [country, setCountry] = useState("");
   const [sortBy, setSortBy] = useState("combined");
   const [order, setOrder] = useState("desc");
   const [platform, setPlatform] = useState("all");
@@ -19,8 +18,8 @@ export default function LeaderboardsPage() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (branch.trim()) params.set("branch", branch.trim());
-      if (year) params.set("academic_year", year);
+      if (institute.trim()) params.set("institute", institute.trim());
+      if (country.trim()) params.set("country", country.trim());
 
       if (board === "coding") {
         params.set("sort_by", sortBy);
@@ -35,7 +34,7 @@ export default function LeaderboardsPage() {
     } finally {
       setLoading(false);
     }
-  }, [board, branch, year, sortBy, order, platform]);
+  }, [board, institute, country, sortBy, order, platform]);
 
   useEffect(() => {
     loadBoard();
@@ -54,9 +53,9 @@ export default function LeaderboardsPage() {
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">Campus Leaderboards</h1>
+          <h1 className="text-2xl font-bold text-white">Leaderboards</h1>
           <p className="text-sm text-slate-400">
-            Separate rankings for overall coding grind (CF + LC) and competitive 1v1 Duel Elo.
+            Separate rankings for overall coding grind (CF + LC) and competitive Duel Elo.
           </p>
         </div>
         <div className="flex gap-2">
@@ -83,22 +82,18 @@ export default function LeaderboardsPage() {
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
         <input
           type="text"
-          value={branch}
-          onChange={(e) => setBranch(e.target.value)}
-          placeholder="Filter branch (IT, ECE...)"
+          value={institute}
+          onChange={(e) => setInstitute(e.target.value)}
+          placeholder="Filter institute / college..."
           className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
         />
-        <select
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
+        <input
+          type="text"
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+          placeholder="Filter country..."
           className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-        >
-          <option value="">All Years</option>
-          <option value="1">1st Year</option>
-          <option value="2">2nd Year</option>
-          <option value="3">3rd Year</option>
-          <option value="4">4th Year</option>
-        </select>
+        />
         {board === "duel" && (
           <select
             value={platform}
@@ -112,7 +107,7 @@ export default function LeaderboardsPage() {
           </select>
         )}
         {board === "duel" && (
-          <span className="text-xs text-slate-400">Requires at least 3 completed rated duels to qualify.</span>
+          <span className="text-xs text-slate-400">Requires at least 3 completed rated games to qualify.</span>
         )}
       </div>
 
@@ -123,17 +118,17 @@ export default function LeaderboardsPage() {
         ) : rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-slate-400">
             {board === "duel"
-              ? "No students have 3+ rated duels matching these filters yet."
-              : "No students match these filters."}
+              ? "No players have 3+ rated games matching these filters yet."
+              : "No players match these filters."}
           </p>
         ) : board === "coding" ? (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
                 <th className="py-2.5 pr-4">Rank</th>
-                <th className="py-2.5 pr-4">Student</th>
-                <th className="py-2.5 pr-4">Branch</th>
-                <th className="py-2.5 pr-4">Year</th>
+                <th className="py-2.5 pr-4">Player</th>
+                <th className="py-2.5 pr-4">Institute</th>
+                <th className="py-2.5 pr-4">Country</th>
                 <th className="cursor-pointer py-2.5 pr-4 hover:text-sky-400" onClick={() => toggleSort("cf_solved")}>
                   CF Solved {sortBy === "cf_solved" ? (order === "desc" ? "↓" : "↑") : ""}
                 </th>
@@ -165,8 +160,8 @@ export default function LeaderboardsPage() {
                       {r.is_me && <span className="ml-1.5 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">YOU</span>}
                     </Link>
                   </td>
-                  <td className="py-2.5 pr-4 text-slate-300">{r.branch || "—"}</td>
-                  <td className="py-2.5 pr-4 text-slate-300">{formatAcademicYear(r.academic_year)}</td>
+                  <td className="py-2.5 pr-4 text-slate-300">{r.institute || "—"}</td>
+                  <td className="py-2.5 pr-4 text-slate-300">{r.country || "—"}</td>
                   <td className="py-2.5 pr-4 text-slate-200">{r.cf_solved}</td>
                   <td className="py-2.5 pr-4 text-slate-200">{r.cf_rating ?? "—"}</td>
                   <td className="py-2.5 pr-4 text-slate-200">{r.lc_solved}</td>
@@ -181,7 +176,7 @@ export default function LeaderboardsPage() {
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
                 <th className="py-2.5 pr-4">Rank</th>
-                <th className="py-2.5 pr-4">Student</th>
+                <th className="py-2.5 pr-4">Player</th>
                 <th className="py-2.5 pr-4">Played</th>
                 <th className="py-2.5 pr-4">W</th>
                 <th className="py-2.5 pr-4">L</th>
