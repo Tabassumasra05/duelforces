@@ -40,6 +40,7 @@ export async function apiRequest(path, options = {}) {
       const err = new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
       err.status = res.status;
       err.data = data;
+      err.missing_platform = data?.missing_platform || null;
       throw err;
     }
 

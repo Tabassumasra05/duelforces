@@ -61,7 +61,17 @@ def expire_stale_duels(db: Session) -> None:
 
 
 def user_has_active_duel(db: Session, user_id: int) -> bool:
-    """Return True if the student is currently in a ready_check or active duel."""
+    """Return True if the player is currently in an active duel or room."""
+    from app.models import Room, RoomPlayer
+    in_room = (
+        db.query(Room.id)
+        .join(RoomPlayer, RoomPlayer.room_id == Room.id)
+        .filter(RoomPlayer.user_id == user_id, Room.status.in_(["WAITING", "READY_CHECK", "LIVE"]))
+        .first()
+        is not None
+    )
+    if in_room:
+        return True
     return (
         db.query(Duel)
         .filter(

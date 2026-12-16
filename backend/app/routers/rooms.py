@@ -1,0 +1,425 @@
+"""Room endpoints: create, join by code, open rooms, lobby controls, ready check, re-roll, live & standings."""
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.dependencies import get_current_active_user
+from app.models import Notification, Room, RoomPlayer, RoomPlayerProblem, User, UserBadge
+from app.routers.users import to_public_user_out
+from app.schemas import CreateRoomRequest, JoinRoomRequest, RoomRerollRequest, UpdateRoomSettingsRequest
+from app.services import room_engine
+from app.services.room_engine import RoomEngineError
+
+router = APIRouter(prefix="/api/rooms", tags=["rooms"])
+
+
+def _error_response(exc: RoomEngineError, code: int = status.HTTP_400_BAD_REQUEST) -> JSONResponse:
+    """Return error JSON including optional missing_platform so UI can render a Verify Now link."""
+    body = {"detail": str(exc)}
+    if exc.missing_platform:
+        body["missing_platform"] = exc.missing_platform
+    return JSONResponse(status_code=code, content=body)
+
+
+def serialize_room(room: Room, db: Session, platform_error: str | None = None) -> dict:
+    """Serialize a Room, its joined players, problems, and per-player problem statuses."""
+    cell_rows = db.query(RoomPlayerProblem).filter(RoomPlayerProblem.room_id == room.id).all()
+    cell_map = {(c.room_problem_id, c.user_id): c for c in cell_rows}
+
+    ordered_players = sorted(
+        room.players,
+        key=lambda p: (
+            p.final_rank if p.final_rank is not None else 999,
+            1 if p.gave_up else 0,
+            -p.total_solved,
+            p.total_solve_seconds,
+            p.joined_at,
+        ),
+    )
+
+    new_badges = []
+    if room.status == "FINISHED":
+        rows = db.query(UserBadge).filter(UserBadge.room_id == room.id).all()
+        new_badges = [
+            {
+                "user_id": b.user_id,
+                "slug": b.slug,
+                "name": b.name,
+                "description": b.description,
+                "earned_at": b.earned_at,
+            }
+            for b in rows
+        ]
+
+    return {
+        "id": room.id,
+        "code": room.code,
+        "host_id": room.host_id,
+        "host_username": room.host.username if room.host else None,
+        "mode": room.mode,
+        "max_players": room.max_players,
+        "is_public": room.is_public,
+        "platform": room.platform,
+        "problem_count": room.problem_count,
+        "cf_count": room.cf_count,
+        "lc_count": room.lc_count,
+        "cf_min_rating": room.cf_min_rating,
+        "cf_max_rating": room.cf_max_rating,
+        "cf_increasing_difficulty": room.cf_increasing_difficulty,
+        "cf_min_year": room.cf_min_year,
+        "lc_difficulties": json.loads(room.lc_difficulties_json or "[]"),
+        "include_tags": json.loads(room.include_tags_json or "[]"),
+        "exclude_tags": json.loads(room.exclude_tags_json or "[]"),
+        "duration_minutes": room.duration_minutes,
+        "is_rated": room.is_rated,
+        "status": room.status,
+        "cancel_reason": room.cancel_reason,
+        "invited_user_id": room.invited_user_id,
+        "invited_username": room.invited_user.username if room.invited_user else None,
+        "invite_expires_at": room.invite_expires_at,
+        "expires_at": room.expires_at,
+        "ready_deadline": room.ready_deadline,
+        "start_time": room.start_time,
+        "end_time": room.end_time,
+        "completed_at": room.completed_at,
+        "created_at": room.created_at,
+        "platform_error": platform_error,
+        "new_badges": new_badges,
+        "players": [
+            {
+                "user": to_public_user_out(rp.user).model_dump(),
+                "is_host": rp.user_id == room.host_id,
+                "is_ready": rp.is_ready,
+                "rerolls_used": rp.rerolls_used,
+                "gave_up": rp.gave_up,
+                "total_solved": rp.total_solved,
+                "total_solve_seconds": rp.total_solve_seconds,
+                "final_rank": rp.final_rank,
+                "rating_before": rp.rating_before,
+                "rating_after": rp.rating_after,
+                "joined_at": rp.joined_at,
+            }
+            for rp in ordered_players
+        ],
+        "problems": [
+            {
+                "id": prob.id,
+                "position": prob.position,
+                "platform": prob.platform,
+                "problem_key": prob.problem_key,
+                "title": prob.title,
+                "difficulty_label": prob.difficulty_label,
+                "url": prob.url,
+                "statuses": {
+                    str(rp.user_id): {
+                        "status": cell_map[(prob.id, rp.user_id)].status if (prob.id, rp.user_id) in cell_map else "not_tried",
+                        "solve_seconds": cell_map[(prob.id, rp.user_id)].solve_seconds if (prob.id, rp.user_id) in cell_map else None,
+                    }
+                    for rp in ordered_players
+                },
+            }
+            for prob in room.problems
+        ],
+    }
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_room(
+    payload: CreateRoomRequest,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Create a DUEL or BATTLE room and return its 6-char join code."""
+    try:
+        room = room_engine.create_room(
+            db,
+            user,
+            mode=payload.mode,
+            max_players=payload.max_players,
+            is_public=payload.is_public,
+            platform=payload.platform,
+            problem_count=payload.problem_count,
+            cf_count=payload.cf_count,
+            lc_count=payload.lc_count,
+            cf_min_rating=payload.cf_min_rating,
+            cf_max_rating=payload.cf_max_rating,
+            cf_increasing_difficulty=payload.cf_increasing_difficulty,
+            cf_min_year=payload.cf_min_year,
+            lc_difficulties=payload.lc_difficulties,
+            include_tags=payload.include_tags,
+            exclude_tags=payload.exclude_tags,
+            duration_minutes=payload.duration_minutes,
+            is_rated=payload.is_rated,
+            invited_username=payload.invited_username,
+        )
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(room, db)
+
+
+@router.get("/open")
+def list_open_rooms(
+    _: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """List public WAITING rooms open for anyone with required handles to join."""
+    room_engine.expire_stale_rooms(db)
+    rooms = (
+        db.query(Room)
+        .filter(Room.is_public == True, Room.status == "WAITING")  # noqa: E712
+        .order_by(Room.created_at.desc())
+        .limit(40)
+        .all()
+    )
+    return [serialize_room(r, db) for r in rooms]
+
+
+@router.get("/live")
+def list_live_rooms(
+    _: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """List active READY_CHECK / LIVE rooms available to spectate."""
+    room_engine.expire_stale_rooms(db)
+    rooms = (
+        db.query(Room)
+        .filter(Room.status.in_(["READY_CHECK", "LIVE"]))
+        .order_by(Room.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    return [serialize_room(r, db) for r in rooms]
+
+
+@router.get("/my")
+def list_my_rooms(
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List the user's active room, incoming Duel Room invites, and recent finished rooms."""
+    room_engine.expire_stale_rooms(db)
+    my_rooms = (
+        db.query(Room)
+        .join(RoomPlayer, RoomPlayer.room_id == Room.id)
+        .filter(RoomPlayer.user_id == user.id)
+        .order_by(Room.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    incoming_invites = (
+        db.query(Room)
+        .filter(Room.invited_user_id == user.id, Room.status == "WAITING")
+        .order_by(Room.created_at.desc())
+        .all()
+    )
+
+    active = [serialize_room(r, db) for r in my_rooms if r.status in ("WAITING", "READY_CHECK", "LIVE")]
+    finished = [serialize_room(r, db) for r in my_rooms if r.status in ("FINISHED", "CANCELLED")]
+    invites = [
+        serialize_room(r, db)
+        for r in incoming_invites
+        if not any(p.user_id == user.id for p in r.players)
+    ]
+    return {"active": active, "incoming_invites": invites, "history": finished}
+
+
+@router.post("/join")
+def join_room(
+    payload: JoinRoomRequest,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Join a room using its 6-character code (case-insensitive)."""
+    try:
+        room = room_engine.join_room_by_code(db, user, payload.code)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(room, db)
+
+
+@router.get("/{code}")
+def get_room_detail(
+    code: str,
+    _: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Fetch room state (lobby or live) and run check-on-request progress updates."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+
+    platform_error = room_engine.check_room_progress(db, room)
+    return serialize_room(room, db, platform_error=platform_error)
+
+
+@router.put("/{code}/settings")
+def update_settings(
+    code: str,
+    payload: UpdateRoomSettingsRequest,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Update room settings in WAITING lobby (host only)."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.update_room_settings(
+            db,
+            room,
+            user,
+            is_public=payload.is_public,
+            max_players=payload.max_players,
+            platform=payload.platform,
+            problem_count=payload.problem_count,
+            cf_count=payload.cf_count,
+            lc_count=payload.lc_count,
+            cf_min_rating=payload.cf_min_rating,
+            cf_max_rating=payload.cf_max_rating,
+            cf_increasing_difficulty=payload.cf_increasing_difficulty,
+            cf_min_year=payload.cf_min_year,
+            lc_difficulties=payload.lc_difficulties,
+            include_tags=payload.include_tags,
+            exclude_tags=payload.exclude_tags,
+            duration_minutes=payload.duration_minutes,
+            is_rated=payload.is_rated,
+        )
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/leave")
+def leave_room(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Leave a WAITING or READY_CHECK room."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.leave_room(db, room, user)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/kick/{username}")
+def kick_player(
+    code: str,
+    username: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Host removes a player from a WAITING lobby."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.kick_player(db, room, user, username)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/start")
+def start_room(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Host starts the room: selects problems unsolved by all players and enters READY_CHECK."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.start_room_ready_check(db, room, actor=user)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/ready")
+def ready_room(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Mark yourself Ready during READY_CHECK."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.mark_player_ready(db, room, user)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/reroll")
+def reroll_room(
+    code: str,
+    payload: RoomRerollRequest,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Re-roll a LeetCode problem during READY_CHECK (max 2 per player)."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.reroll_room_leetcode_problem(db, room, user, payload.room_problem_id)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/give-up")
+def give_up_room(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Give up during a LIVE room match."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated = room_engine.give_up_room(db, room, user)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db)
+
+
+@router.post("/{code}/decline-invite")
+def decline_room_invite(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Invited player declines a Duel Room invite, notifying the host."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    if room.invited_user_id != user.id or room.status != "WAITING":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active invite for you on this room.")
+
+    room.status = "CANCELLED"
+    room.cancel_reason = f"@{user.username} declined the invitation"
+    db.add(
+        Notification(
+            user_id=room.host_id,
+            kind="invite_declined",
+            title=f"@{user.username} declined your Duel Room invite",
+            body=f"Room {room.code} was cancelled.",
+            link=f"/room/{room.code}",
+        )
+    )
+    db.commit()
+    return serialize_room(room, db)

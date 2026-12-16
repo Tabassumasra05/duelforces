@@ -260,13 +260,14 @@ class DuelProblem(Base):
 
 
 class DuelRatingHistory(Base):
-    """Post-duel Elo snapshot for plotting a student's duel rating graph."""
+    """Post-match Elo snapshot for plotting a player's Duel Rating graph."""
 
     __tablename__ = "duel_rating_history"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
-    duel_id = Column(Integer, ForeignKey("duels.id", ondelete="CASCADE"), nullable=False)
+    duel_id = Column(Integer, ForeignKey("duels.id", ondelete="CASCADE"), nullable=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), nullable=True)
     rating = Column(Integer, nullable=False)
     delta = Column(Integer, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
@@ -299,6 +300,7 @@ class UserBadge(Base):
     name = Column(String(100), nullable=False)
     description = Column(String(255), nullable=False)
     duel_id = Column(Integer, ForeignKey("duels.id", ondelete="SET NULL"), nullable=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
     earned_at = Column(DateTime, default=utcnow, nullable=False)
 
 
@@ -316,3 +318,119 @@ class MockEvent(Base):
     payload_text = Column(String(255), nullable=True)  # e.g. LC bio token
     event_ts = Column(Integer, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class Room(Base):
+    """Shared game room supporting DUEL (1v1), BATTLE (3-10 players), and QUICK_MATCH."""
+
+    __tablename__ = "rooms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(6), unique=True, index=True, nullable=False)
+    host_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    mode = Column(String(16), nullable=False)  # DUEL, BATTLE, QUICK_MATCH
+    max_players = Column(Integer, nullable=False)  # 2 for DUEL/QUICK_MATCH, 3..10 for BATTLE
+    is_public = Column(Boolean, default=False, nullable=False)
+
+    platform = Column(String(16), nullable=False)  # codeforces, leetcode, mix
+    problem_count = Column(Integer, nullable=False)
+    cf_count = Column(Integer, default=0, nullable=False)
+    lc_count = Column(Integer, default=0, nullable=False)
+    cf_min_rating = Column(Integer, nullable=True)
+    cf_max_rating = Column(Integer, nullable=True)
+    cf_increasing_difficulty = Column(Boolean, default=False, nullable=False)
+    cf_min_year = Column(Integer, nullable=True)
+    lc_difficulties_json = Column(Text, default="[]", nullable=False)
+    include_tags_json = Column(Text, default="[]", nullable=False)
+    exclude_tags_json = Column(Text, default="[]", nullable=False)
+    duration_minutes = Column(Integer, nullable=False)
+    is_rated = Column(Boolean, default=True, nullable=False)
+
+    # WAITING -> READY_CHECK -> LIVE -> FINISHED / CANCELLED
+    status = Column(String(24), default="WAITING", index=True, nullable=False)
+    cancel_reason = Column(String(255), nullable=True)
+
+    # Optional direct invite target (for Duel Room challenges from profile/Arena)
+    invited_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    invite_expires_at = Column(DateTime, nullable=True)
+
+    expires_at = Column(DateTime, nullable=False)  # 30m lobby expiration if not started
+    ready_deadline = Column(DateTime, nullable=True)
+    start_time = Column(DateTime, nullable=True)
+    end_time = Column(DateTime, nullable=True)
+    last_checked_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    host = relationship("User", foreign_keys=[host_id])
+    invited_user = relationship("User", foreign_keys=[invited_user_id])
+    players = relationship("RoomPlayer", back_populates="room", cascade="all, delete-orphan", order_by="RoomPlayer.joined_at")
+    problems = relationship("RoomProblem", back_populates="room", cascade="all, delete-orphan", order_by="RoomProblem.position")
+
+
+class RoomPlayer(Base):
+    """Player joined in a Room with ready state, re-rolls, live score, and post-match rank/Elo."""
+
+    __tablename__ = "room_players"
+    __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_room_player"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    joined_at = Column(DateTime, default=utcnow, nullable=False)
+    is_ready = Column(Boolean, default=False, nullable=False)
+    rerolls_used = Column(Integer, default=0, nullable=False)
+    gave_up = Column(Boolean, default=False, nullable=False)
+
+    total_solved = Column(Integer, default=0, nullable=False)
+    total_solve_seconds = Column(Integer, default=0, nullable=False)
+    final_rank = Column(Integer, nullable=True)
+    rating_before = Column(Integer, nullable=True)
+    rating_after = Column(Integer, nullable=True)
+
+    room = relationship("Room", back_populates="players")
+    user = relationship("User")
+
+
+class RoomProblem(Base):
+    """Problem assigned to a Room."""
+
+    __tablename__ = "room_problems"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
+    position = Column(Integer, nullable=False)
+    platform = Column(String(16), nullable=False)
+    problem_key = Column(String(255), nullable=False)
+    title = Column(String(255), nullable=False)
+    difficulty_label = Column(String(32), nullable=False)
+    url = Column(String(500), nullable=False)
+
+    room = relationship("Room", back_populates="problems")
+
+
+class RoomPlayerProblem(Base):
+    """Per-player per-problem solve status inside a Room (supports 2..10 players uniformly)."""
+
+    __tablename__ = "room_player_problems"
+    __table_args__ = (UniqueConstraint("room_problem_id", "user_id", name="uq_room_player_problem"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
+    room_problem_id = Column(Integer, ForeignKey("room_problems.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    status = Column(String(16), default="not_tried", nullable=False)  # not_tried, attempted, solved
+    solve_seconds = Column(Integer, nullable=True)
+
+
+class MatchmakingQueue(Base):
+    """Database-backed Quick Match 1v1 queue (cleaned up when polling stops for >15s)."""
+
+    __tablename__ = "matchmaking_queue"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)
+    platform = Column(String(16), index=True, nullable=False)  # codeforces, leetcode, mix
+    duel_rating = Column(Integer, nullable=False)
+    joined_at = Column(DateTime, default=utcnow, nullable=False)
+    last_polled_at = Column(DateTime, default=utcnow, nullable=False)

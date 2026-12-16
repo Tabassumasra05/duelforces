@@ -128,3 +128,49 @@ class CreateDuelRequest(BaseModel):
 
 class RerollRequest(BaseModel):
     duel_problem_id: int
+
+
+class CreateRoomRequest(BaseModel):
+    mode: str = "DUEL"  # DUEL or BATTLE
+    max_players: int = 2
+    is_public: bool = False
+    invited_username: str | None = None
+    platform: str = "codeforces"
+    problem_count: int = 1
+    cf_count: int = 0
+    lc_count: int = 0
+    cf_min_rating: int | None = None
+    cf_max_rating: int | None = None
+    cf_increasing_difficulty: bool = False
+    cf_min_year: int | None = None
+    lc_difficulties: list[str] = Field(default_factory=list)
+    include_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list)
+    duration_minutes: int = 30
+    is_rated: bool = True
+
+
+class UpdateRoomSettingsRequest(BaseModel):
+    is_public: bool = False
+    max_players: int | None = None
+    platform: str = "codeforces"
+    problem_count: int = 1
+    cf_count: int = 0
+    lc_count: int = 0
+    cf_min_rating: int | None = None
+    cf_max_rating: int | None = None
+    cf_increasing_difficulty: bool = False
+    cf_min_year: int | None = None
+    lc_difficulties: list[str] = Field(default_factory=list)
+    include_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list)
+    duration_minutes: int = 30
+    is_rated: bool = True
+
+
+class JoinRoomRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=12)
+
+
+class RoomRerollRequest(BaseModel):
+    room_problem_id: int

@@ -68,7 +68,12 @@ def _award(
     newly_awarded.append(badge)
 
 
-def evaluate_badges_for_user(db: Session, user: User, triggering_duel: Duel | None = None) -> list[UserBadge]:
+def evaluate_badges_for_user(
+    db: Session,
+    user: User,
+    triggering_duel: Duel | None = None,
+    triggering_room=None,
+) -> list[UserBadge]:
     """Check all badge criteria for a user and persist any newly unlocked badges."""
     existing_slugs = {
         b.slug for b in db.query(UserBadge).filter(UserBadge.user_id == user.id).all()

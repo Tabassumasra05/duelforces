@@ -12,7 +12,16 @@ export default function Navbar() {
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [joinCode, setJoinCode] = useState("");
   const navigate = useNavigate();
+
+  const handleQuickJoin = (e) => {
+    e.preventDefault();
+    const cleaned = joinCode.trim().toUpperCase();
+    if (!cleaned) return;
+    setJoinCode("");
+    navigate(`/room/${cleaned}`);
+  };
 
   // Poll unread notifications every 15 seconds while logged in.
   useEffect(() => {
@@ -83,37 +92,55 @@ export default function Navbar() {
           <Logo size={32} />
         </Link>
 
-        {/* Student search (authenticated) */}
+        {/* Student search & Join with code (authenticated) */}
         {user && (
-          <div className="relative hidden flex-1 max-w-xs md:block">
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => handleSearch(e.target.value)}
-              placeholder="Search name, @user, CF/LC handle..."
-              className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
-            />
-            {searchResults.length > 0 && (
-              <div className="absolute left-0 right-0 top-full z-40 mt-1 rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
-                {searchResults.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setSearchTerm("");
-                      setSearchResults([]);
-                      navigate(`/u/${s.username}`);
-                    }}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-slate-800"
-                  >
-                    <span className="font-medium text-white">
-                      {s.full_name} <span className="text-slate-400">@{s.username}</span>
-                    </span>
-                    <span className="text-sky-400">{s.cf_handle || s.lc_username || ""}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+          <div className="hidden flex-1 items-center gap-2 md:flex">
+            <div className="relative flex-1 max-w-[220px]">
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => handleSearch(e.target.value)}
+                placeholder="Search player or handle..."
+                className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+              />
+              {searchResults.length > 0 && (
+                <div className="absolute left-0 right-0 top-full z-40 mt-1 rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+                  {searchResults.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchTerm("");
+                        setSearchResults([]);
+                        navigate(`/u/${s.username}`);
+                      }}
+                      className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-slate-800"
+                    >
+                      <span className="font-medium text-white">
+                        {s.full_name} <span className="text-slate-400">@{s.username}</span>
+                      </span>
+                      <span className="text-sky-400">{s.cf_handle || s.lc_username || ""}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <form onSubmit={handleQuickJoin} className="flex items-center gap-1">
+              <input
+                type="text"
+                maxLength={8}
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                placeholder="Room code"
+                className="w-24 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs uppercase text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+              >
+                Join
+              </button>
+            </form>
           </div>
         )}
 

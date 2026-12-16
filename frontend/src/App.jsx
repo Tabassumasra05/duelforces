@@ -15,6 +15,7 @@ import MockDevPage from "./pages/MockDevPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import ProfilePage from "./pages/ProfilePage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
+import RoomPage from "./pages/RoomPage";
 import SettingsPage from "./pages/SettingsPage";
 import SignupPage from "./pages/SignupPage";
 
@@ -95,6 +96,14 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <DuelPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/room/:code"
+                element={
+                  <ProtectedRoute>
+                    <RoomPage />
                   </ProtectedRoute>
                 }
               />
