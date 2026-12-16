@@ -4,6 +4,24 @@ import { Link } from "react-router-dom";
 import Logo from "../components/Logo";
 import { useAuth } from "../context/AuthContext";
 
+const GAME_MODES = [
+  {
+    icon: "⚡",
+    title: "Quick Match",
+    desc: "Instant ranked 1v1 against someone near your rating",
+  },
+  {
+    icon: "⚔️",
+    title: "Duel Room",
+    desc: "Challenge a friend with a 6-character room code",
+  },
+  {
+    icon: "👥",
+    title: "Battle Room",
+    desc: "3–10 players, same problems, one winner",
+  },
+];
+
 const STEPS = [
   {
     num: "01",
@@ -78,48 +96,30 @@ export default function LandingPage() {
           </div>
         </div>
 
-        {/* Custom vector preview representing a live 1v1 duel */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
-          <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-sky-400">Live Duel Preview</span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">30:00 IST</span>
-          </div>
-          <div className="grid grid-cols-3 items-center gap-3 text-center">
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-              <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-sky-500/20 text-sm font-bold text-sky-300">
-                P1
+        {/* Three stacked game mode cards linking to Arena when logged in, or Signup when logged out */}
+        <div className="space-y-3.5">
+          {GAME_MODES.map((mode) => (
+            <Link
+              key={mode.title}
+              to={user ? "/arena" : "/signup"}
+              className="group flex items-start justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-lg transition duration-200 hover:-translate-y-0.5 hover:border-sky-500/60 hover:bg-slate-900 hover:shadow-[0_0_24px_-4px_rgba(56,189,248,0.3)] sm:p-5"
+            >
+              <div className="flex items-start gap-3.5 sm:gap-4">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-500/25 bg-sky-500/10 text-xl transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20">
+                  <span aria-hidden="true">{mode.icon}</span>
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-white transition group-hover:text-sky-300 sm:text-lg">
+                    {mode.title}
+                  </h2>
+                  <p className="mt-1 text-sm leading-snug text-slate-300">{mode.desc}</p>
+                </div>
               </div>
-              <p className="text-sm font-semibold text-white">asra63</p>
-              <p className="text-xs text-slate-400">Elo 1248</p>
-              <p className="mt-2 text-lg font-bold text-sky-400">2 / 3 AC</p>
-            </div>
-            <div className="flex flex-col items-center">
-              <Logo size={42} showText={false} />
-              <span className="mt-2 text-xs font-semibold uppercase tracking-widest text-slate-400">VS</span>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-              <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-slate-200">
-                P2
-              </div>
-              <p className="text-sm font-semibold text-white">liam99</p>
-              <p className="text-xs text-slate-400">Elo 1215</p>
-              <p className="mt-2 text-lg font-bold text-slate-300">1 / 3 AC</p>
-            </div>
-          </div>
-          <div className="mt-4 space-y-2 text-xs text-slate-400">
-            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-              <span>Problem A • CF 1200</span>
-              <span className="text-sky-400">Solved 06m 12s</span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-              <span>Problem B • LC Medium</span>
-              <span className="text-sky-400">Solved 14m 40s</span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-              <span>Problem C • CF 1600</span>
-              <span className="text-slate-500">In progress...</span>
-            </div>
-          </div>
+              <span className="mt-1 shrink-0 text-sm font-semibold text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-sky-400">
+                →
+              </span>
+            </Link>
+          ))}
         </div>
       </div>
 
