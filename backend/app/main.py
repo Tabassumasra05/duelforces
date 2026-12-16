@@ -1,12 +1,13 @@
 """FastAPI application entry point: CORS setup, DB table initialization, and API routers."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 import app.models  # noqa: F401  # Register all ORM models before create_all runs.
 from app.config import Settings, settings
-from app.database import Base, engine
+from app.database import Base, SessionLocal, engine
 from app.routers import admin, auth, codeforces, duels, leaderboards, leetcode, matchmaking, mock_dev, notifications, rooms, users
+from app.services import live_sync_service
 
 
 def create_app(app_settings: Settings = settings, init_db: bool = True) -> FastAPI:
@@ -29,6 +30,20 @@ def create_app(app_settings: Settings = settings, init_db: bool = True) -> FastA
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def hourly_cleanup_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if init_db and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            db = SessionLocal()
+            try:
+                live_sync_service.maybe_run_hourly_cleanup(db)
+            except Exception:
+                # Never fail a user request if cleanup encounters a transient DB lock.
+                pass
+            finally:
+                db.close()
+        return response
 
     application.include_router(auth.router)
     application.include_router(users.router)

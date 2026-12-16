@@ -1,5 +1,6 @@
 """Duel endpoints: challenge creation, accept/reject/cancel, ready check, re-roll, polling, give up, rematch."""
 
+import hashlib
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -38,7 +39,7 @@ def _serialize_duel(duel: Duel, platform_error: str | None = None, db: Session |
             for b in rows
         ]
 
-    return {
+    data = {
         "id": duel.id,
         "is_open": duel.is_open,
         "platform": duel.platform,
@@ -99,6 +100,48 @@ def _serialize_duel(duel: Duel, platform_error: str | None = None, db: Session |
             for p in duel.problems
         ],
     }
+    c_info = data["challenger"].model_dump() if data["challenger"] else None
+    o_info = data["opponent"].model_dump() if data["opponent"] else None
+    digest_source = {**data, "challenger": c_info, "opponent": o_info}
+    data["version"] = hashlib.sha256(
+        json.dumps(digest_source, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:16]
+    return data
+
+
+def _serialize_duel_poll(
+    duel: Duel,
+    *,
+    platform_error: str | None = None,
+    db: Session | None = None,
+    version: str | None = None,
+    known_status: str | None = None,
+) -> dict:
+    data = _serialize_duel(duel, platform_error=platform_error, db=db)
+    current_version = data["version"]
+    if version and version == current_version:
+        return {"unchanged": True, "version": current_version}
+
+    if version and known_status in ("active", "finalizing") and duel.status == known_status:
+        return {
+            "unchanged": False,
+            "delta": True,
+            "version": current_version,
+            "status": duel.status,
+            "platform_error": platform_error,
+            "scoreboard": data["scoreboard"],
+            "problem_statuses": [
+                {
+                    "id": p["id"],
+                    "challenger_status": p["challenger_status"],
+                    "challenger_solve_seconds": p["challenger_solve_seconds"],
+                    "opponent_status": p["opponent_status"],
+                    "opponent_solve_seconds": p["opponent_solve_seconds"],
+                }
+                for p in data["problems"]
+            ],
+        }
+    return data
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -159,7 +202,7 @@ def list_live_duels(
     duel_engine.expire_stale_duels(db)
     duels = (
         db.query(Duel)
-        .filter(Duel.status.in_(["ready_check", "active"]))
+        .filter(Duel.status.in_(["ready_check", "active", "finalizing"]))
         .order_by(Duel.created_at.desc())
         .limit(30)
         .all()
@@ -194,7 +237,7 @@ def list_my_duels(
                 outgoing.append(_serialize_duel(d))
             elif d.opponent_id == user.id:
                 incoming.append(_serialize_duel(d))
-        elif d.status in ("ready_check", "active"):
+        elif d.status in ("ready_check", "active", "finalizing"):
             ongoing.append(_serialize_duel(d))
         elif d.status in ("completed", "cancelled", "declined", "expired"):
             if platform != "all" and d.platform != platform:
@@ -216,16 +259,42 @@ def list_my_duels(
 @router.get("/{duel_id}")
 def get_duel_detail(
     duel_id: int,
+    version: str | None = Query(default=None),
+    known_status: str | None = Query(default=None),
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Get duel state and trigger check-on-request platform submission verification (max once/10s)."""
+    """Get duel state and trigger check-on-request platform submission verification."""
     duel = db.query(Duel).filter(Duel.id == duel_id).first()
     if not duel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Duel not found.")
 
     platform_error = duel_engine.check_duel_progress(db, duel)
-    return _serialize_duel(duel, platform_error=platform_error, db=db)
+    return _serialize_duel_poll(
+        duel,
+        platform_error=platform_error,
+        db=db,
+        version=version,
+        known_status=known_status,
+    )
+
+
+@router.post("/{duel_id}/players/{username}/refresh")
+def refresh_duel_player(
+    duel_id: int,
+    username: str,
+    _: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Quick single-player CF/LC check (limited to once per 20 seconds per player)."""
+    duel = db.query(Duel).filter(Duel.id == duel_id).first()
+    if not duel:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Duel not found.")
+    try:
+        updated, err = duel_engine.refresh_duel_player(db, duel, username)
+    except DuelEngineError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return _serialize_duel(updated, platform_error=err, db=db)
 
 
 @router.post("/{duel_id}/accept")

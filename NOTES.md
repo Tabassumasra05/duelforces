@@ -28,14 +28,15 @@ This document explains how every part of DuelForces works, why key design decisi
 ### `backend/app/routers/`
 - `auth.py`: `/register`, `/login` (username or email + remember_me), `/logout`, `/forgot-password`, `/reset-password`, `/me`.
 - `users.py`: Profile editing, avatar upload/serving (Pillow resized to WebP), `/discover`, `/search`, `/{username}/profile` (with `by_mode` stats), and `/{username}/report`.
-- `rooms.py`: `/api/rooms` create, `/open`, `/live`, `/my`, `/join`, `/{code}`, `/settings`, `/leave`, `/kick/{username}`, `/start`, `/ready`, `/reroll`, `/give-up`, `/decline-invite`.
+- `rooms.py`: `/api/rooms` create, `/open`, `/live`, `/my`, `/join`, `/{code}` (with delta `version` polling), `/players/{username}/refresh`, `/settings`, `/leave`, `/kick/{username}`, `/start`, `/ready`, `/reroll`, `/give-up`, `/decline-invite`.
 - `matchmaking.py`: `/api/matchmaking/join`, `/poll`, `/cancel`.
 - `codeforces.py` & `leetcode.py`: Handle verification start/check, unlink, and 5-minute manual refresh.
 - `leaderboards.py`: `/coding` (CF + LC solved, filterable by institute & country) and `/duel` (min 3 rated games, filterable by mode & platform).
-- `notifications.py`, `admin.py`, `duels.py`, `mock_dev.py`.
+- `notifications.py`, `admin.py`, `duels.py` (delta `version` polling + `/players/{username}/refresh`), `mock_dev.py`.
 
 ### `backend/app/services/`
-- `room_engine.py`: Shared room lifecycle, 6-char code generator, multi-player problem selection, 3-minute ready timeout handling, ICPC scoreboard ranking, and pairwise Elo.
+- `live_sync_service.py`: Shared global Codeforces `problemset.recentStatus` poller (1 call/10s across all live games) + hourly check-on-request DB cleanup.
+- `room_engine.py`: Shared room lifecycle, 6-char code generator, multi-player problem selection, 3-minute ready timeout handling, 30s CF fallback, per-player quick refresh, queued `FINALIZING` verification, ICPC scoreboard ranking, and pairwise Elo.
 - `matchmaking_service.py`: Quick Match queue management, widening rating windows, stale-poll cleanup, and 3-consecutive-rematch cap.
 - `codeforces_service.py` & `leetcode_service.py`: Rate-limited API clients with retries and DB caching.
 - `badges_service.py`: Evaluates all 24 badges across duels, battles, quick matches, problem volume, CF ranks, and 60-day consistency.
@@ -69,11 +70,11 @@ This document explains how every part of DuelForces works, why key design decisi
    - On Start, backend excludes problems solved or attempted by **any** player in the room.
    - Players have **3 minutes** to review problems, use up to 2 LeetCode re-rolls each (which reset all Ready flags), and click **I'm Ready**.
    - If the 3-minute timer expires, unready players are removed; if enough ready players remain (`>= 2` for Duel/Quick Match, `>= 3` for Battle), the game transitions to `LIVE`; otherwise it is `CANCELLED`.
-3. **`LIVE`**:
-   - Frontend polls every **10 seconds**; backend throttles external CF/LC checks to at most once every 10 seconds per room ("check on request", no background worker needed).
-   - Only each player's first `OK` submission with platform timestamp inside `[start_time, end_time]` counts.
-4. **`FINISHED`**:
-   - Triggered when time ends, all active players solve every problem, or `<= 1` non-gave-up player remains.
+3. **`LIVE` -> `FINALIZING` -> `FINISHED`**:
+   - Lobby and Ready Check poll every **5 seconds**; Live rooms/duels poll every **10 seconds** passing `?version=...&known_status=...` so unchanged polls return a tiny `{"unchanged": true}` response and live score changes return only a compact delta.
+   - Codeforces submission checks use the **shared global `problemset.recentStatus` poller** (1 call per 10 seconds across all live matches) plus a `🔄` per-player quick check (also auto-triggered on tab return, capped at once per 20 seconds per player) and a 30-second fallback only when `recentStatus` may have missed submissions.
+   - Only each player's first `OK` submission with platform timestamp inside `[start_time, end_time]` counts, so slower checks never change outcomes.
+   - When time ends or all active players solve everything, matches enter **`FINALIZING`** ("Finalizing results..." in UI) to run one final `user.status` verification per player (batched FIFO if many games end simultaneously) before assigning `final_rank`, Elo changes, and badges in **`FINISHED`**.
    - Players are ranked by `(gave_up asc, total_solved desc, total_solve_seconds asc)` with ties sharing the same `final_rank`.
 
 ---
@@ -105,7 +106,25 @@ For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a min
 
 ---
 
-## 6. Known Limitations
+## 6. Codeforces Scaling, Rate-Limit Budget & Hourly Cleanup
+
+### Why One Shared Call Scales Better
+- Codeforces enforces a strict API limit of **1 request every 2 seconds** (max ~5 requests per 10-second window).
+- **Naive approach** (`user.status` per player per duel): 1 live 1v1 duel needs 2 calls every 10s (40% of the global API budget), and 1 10-player Battle Room needs **10 calls every 10s** (~20 seconds just for one poll cycle!). Max capacity is **~2 concurrent 1v1 duels**.
+- **Shared global poller** (`problemset.recentStatus?count=1000`): One API call fetches the latest 1,000 global Codeforces submissions and matches all active players & problems across **every live Duel Room, Quick Match, and Battle Room** in a single pass (`live_sync_service.py`). We persist `last_cf_submission_id` in `global_sync_state` so subsequent polls skip already-seen submissions.
+- **Estimated capacity**:
+  - 1 call per 10s (`~20%` of CF budget) handles live tracking for **dozens of concurrent duels and Battle Rooms simultaneously** (bounded only by global CF submission volume fits inside 1,000 submissions per 10s; during normal hours CF sees ~20–80 submissions/10s).
+  - The remaining **4 requests per 10s** (~24/minute) via our FIFO `_QueuedRateLimiter` (`codeforces_service.py`) serve problem selection, handle verification, per-player `🔄` / tab-return refreshes (20s cooldown per player), 30s high-traffic contest fallbacks, and queued final verifications (`FINALIZING` -> `FINISHED`).
+  - Frontend polling (5s lobby / 10s live), `?version=` delta responses, and composite DB indexes keep DB & Render CPU load minimal.
+
+### Check-on-Request Hourly Cleanup (No Background Worker)
+- On `/api/*` responses, `maybe_run_hourly_cleanup` (`live_sync_service.py`) checks `GlobalSyncState.last_cleanup_at` and runs **at most once per hour**:
+  - **Deletes**: `CANCELLED`/expired `WAITING` rooms, `cancelled`/`declined`/`expired`/expired-`pending` invitations, stale matchmaking queue entries (`>15s` unpolled), notifications older than **30 days**, rate-limit/login-attempt logs older than **1 day**, and used or expired password reset tokens.
+  - **Never deletes**: finished matches (`FINISHED`/`completed`), `DuelRatingHistory`, `UserBadge`, or `User` rows.
+
+---
+
+## 7. Known Limitations
 
 1. **LeetCode Partial History**: Public GraphQL only returns ~20 recent accepted submissions, mitigated by `READY_CHECK` + 2 LeetCode re-rolls per player.
 2. **LeetCode Attempt Tracking**: LeetCode does not expose failed/non-AC attempts publicly, so LeetCode problems show `Not tried` or `Solved` (whereas Codeforces also shows `Attempted`).

@@ -1,6 +1,6 @@
 """SQLAlchemy ORM models for DuelForces."""
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.database import Base, utcnow
@@ -50,6 +50,7 @@ class PasswordResetToken(Base):
     """Hashed one-time password reset tokens (30-minute expiry)."""
 
     __tablename__ = "password_reset_tokens"
+    __table_args__ = (Index("ix_reset_tokens_expires_used", "expires_at", "used"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -147,6 +148,19 @@ class CacheMeta(Base):
     updated_at = Column(DateTime, default=utcnow, nullable=False)
 
 
+class GlobalSyncState(Base):
+    """Singleton state for shared CF recentStatus polling and hourly DB cleanup (no background daemon)."""
+
+    __tablename__ = "global_sync_state"
+
+    key = Column(String(32), primary_key=True)  # "global"
+    last_cf_recent_at = Column(DateTime, nullable=True)
+    last_cf_submission_id = Column(Integer, default=0, nullable=False)
+    last_cf_recent_error = Column(String(255), nullable=True)
+    cf_high_traffic = Column(Boolean, default=False, nullable=False)
+    last_cleanup_at = Column(DateTime, nullable=True)
+
+
 class LeetCodeProfileCache(Base):
     """Cached LeetCode profile stats and recent accepted submissions per student."""
 
@@ -180,9 +194,13 @@ class LeetCodeProblem(Base):
 
 
 class Duel(Base):
-    """1v1 coding duel between two IIIT Allahabad students."""
+    """1v1 coding duel."""
 
     __tablename__ = "duels"
+    __table_args__ = (
+        Index("ix_duels_status_end_time", "status", "end_time"),
+        Index("ix_duels_status_cf_count", "status", "cf_count"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     challenger_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -220,6 +238,11 @@ class Duel(Base):
     start_time = Column(DateTime, nullable=True)
     end_time = Column(DateTime, nullable=True)
     last_checked_at = Column(DateTime, nullable=True)
+    last_cf_fallback_at = Column(DateTime, nullable=True)
+    challenger_quick_checked_at = Column(DateTime, nullable=True)
+    opponent_quick_checked_at = Column(DateTime, nullable=True)
+    challenger_final_verified = Column(Boolean, default=False, nullable=False)
+    opponent_final_verified = Column(Boolean, default=False, nullable=False)
 
     winner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     is_draw = Column(Boolean, default=False, nullable=False)
@@ -277,6 +300,10 @@ class Notification(Base):
     """In-app notifications for duel invitations, match results, and earned badges."""
 
     __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_created_at", "created_at"),
+        Index("ix_notifications_user_read", "user_id", "is_read"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -324,6 +351,12 @@ class Room(Base):
     """Shared game room supporting DUEL (1v1), BATTLE (3-10 players), and QUICK_MATCH."""
 
     __tablename__ = "rooms"
+    __table_args__ = (
+        Index("ix_rooms_status_end_time", "status", "end_time"),
+        Index("ix_rooms_status_public_expires", "status", "is_public", "expires_at"),
+        Index("ix_rooms_invited_status", "invited_user_id", "status"),
+        Index("ix_rooms_status_cf_count", "status", "cf_count"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String(6), unique=True, index=True, nullable=False)
@@ -359,6 +392,7 @@ class Room(Base):
     start_time = Column(DateTime, nullable=True)
     end_time = Column(DateTime, nullable=True)
     last_checked_at = Column(DateTime, nullable=True)
+    last_cf_fallback_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
@@ -372,7 +406,11 @@ class RoomPlayer(Base):
     """Player joined in a Room with ready state, re-rolls, live score, and post-match rank/Elo."""
 
     __tablename__ = "room_players"
-    __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_room_player"),)
+    __table_args__ = (
+        UniqueConstraint("room_id", "user_id", name="uq_room_player"),
+        Index("ix_room_players_room_gave_up", "room_id", "gave_up"),
+        Index("ix_room_players_user_final_rank", "user_id", "final_rank"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -381,6 +419,8 @@ class RoomPlayer(Base):
     is_ready = Column(Boolean, default=False, nullable=False)
     rerolls_used = Column(Integer, default=0, nullable=False)
     gave_up = Column(Boolean, default=False, nullable=False)
+    last_quick_checked_at = Column(DateTime, nullable=True)
+    final_verified = Column(Boolean, default=False, nullable=False)
 
     total_solved = Column(Integer, default=0, nullable=False)
     total_solve_seconds = Column(Integer, default=0, nullable=False)
@@ -396,6 +436,7 @@ class RoomProblem(Base):
     """Problem assigned to a Room."""
 
     __tablename__ = "room_problems"
+    __table_args__ = (Index("ix_room_problems_room_platform", "room_id", "platform"),)
 
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -413,7 +454,10 @@ class RoomPlayerProblem(Base):
     """Per-player per-problem solve status inside a Room (supports 2..10 players uniformly)."""
 
     __tablename__ = "room_player_problems"
-    __table_args__ = (UniqueConstraint("room_problem_id", "user_id", name="uq_room_player_problem"),)
+    __table_args__ = (
+        UniqueConstraint("room_problem_id", "user_id", name="uq_room_player_problem"),
+        Index("ix_room_player_problems_room_user_status", "room_id", "user_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -427,6 +471,10 @@ class MatchmakingQueue(Base):
     """Database-backed Quick Match 1v1 queue (cleaned up when polling stops for >15s)."""
 
     __tablename__ = "matchmaking_queue"
+    __table_args__ = (
+        Index("ix_mm_platform_count_rating", "platform", "problem_count", "duel_rating"),
+        Index("ix_mm_last_polled", "last_polled_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)

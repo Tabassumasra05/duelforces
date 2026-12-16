@@ -1,6 +1,6 @@
 // Live 1v1 Duel page: pending invite, READY_CHECK + LC re-roll, active polling (10s), spectate, and results.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
@@ -26,36 +26,108 @@ export default function DuelPage() {
   const [actionErr, setActionErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [refreshingPlayer, setRefreshingPlayer] = useState(null);
+  const [playerCooldowns, setPlayerCooldowns] = useState({});
+  const duelStateRef = useRef(null);
+  duelStateRef.current = duel;
 
-  const loadDuel = useCallback(async () => {
+  const mergeDuelDelta = useCallback((deltaPayload) => {
+    setDuel((prev) => {
+      if (!prev) return prev;
+      const pMap = new Map((deltaPayload.problem_statuses || []).map((u) => [u.id, u]));
+      return {
+        ...prev,
+        version: deltaPayload.version,
+        status: deltaPayload.status,
+        platform_error: deltaPayload.platform_error ?? null,
+        scoreboard: deltaPayload.scoreboard || prev.scoreboard,
+        problems: prev.problems.map((p) => {
+          const upd = pMap.get(p.id);
+          return upd ? { ...p, ...upd } : p;
+        }),
+      };
+    });
+  }, []);
+
+  const loadDuel = useCallback(async (useDelta = false) => {
     try {
-      const data = await api.get(`/api/duels/${duelId}`);
-      setDuel(data);
+      const cur = duelStateRef.current;
+      let path = `/api/duels/${duelId}`;
+      if (useDelta && cur?.version) {
+        const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
+        path = `${path}?${params.toString()}`;
+      }
+      const data = await api.get(path);
+      if (data?.unchanged) {
+        setError("");
+        return;
+      }
+      if (data?.delta) {
+        mergeDuelDelta(data);
+      } else {
+        setDuel(data);
+      }
       setError("");
     } catch (err) {
       setError(err.message || "Could not load duel.");
     } finally {
       setLoading(false);
     }
-  }, [duelId]);
+  }, [duelId, mergeDuelDelta]);
+
+  const refreshPlayer = useCallback(
+    async (username) => {
+      if (!username) return;
+      const key = username.toLowerCase();
+      const until = playerCooldowns[key] || 0;
+      if (Date.now() < until || refreshingPlayer === key) return;
+      setRefreshingPlayer(key);
+      try {
+        const updated = await api.post(`/api/duels/${duelId}/players/${encodeURIComponent(username)}/refresh`);
+        setDuel(updated);
+        setPlayerCooldowns((prev) => ({ ...prev, [key]: Date.now() + 20000 }));
+      } catch (err) {
+        setActionErr(err.message || "Could not refresh player.");
+      } finally {
+        setRefreshingPlayer(null);
+      }
+    },
+    [duelId, playerCooldowns, refreshingPlayer]
+  );
 
   useEffect(() => {
-    loadDuel();
+    loadDuel(false);
   }, [loadDuel]);
 
-  // Poll backend every 10 seconds during READY_CHECK or ACTIVE duels.
+  // Poll every 5s in ready_check / finalizing, and every 10s during active duels.
   useEffect(() => {
-    if (!duel || (duel.status !== "ready_check" && duel.status !== "active")) return;
-    const interval = setInterval(loadDuel, 10000);
+    if (!duel || (duel.status !== "ready_check" && duel.status !== "active" && duel.status !== "finalizing")) return;
+    const ms = duel.status === "active" ? 10000 : 5000;
+    const interval = setInterval(() => loadDuel(true), ms);
     return () => clearInterval(interval);
-  }, [duel, loadDuel]);
+  }, [duel?.status, loadDuel]);
+
+  // Quick check for the current player when browser tab becomes visible again (20s limit).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const cur = duelStateRef.current;
+      if (!cur || !user) return;
+      const participating = user.id === cur.challenger?.id || user.id === cur.opponent?.id;
+      if (participating && (cur.status === "active" || cur.status === "finalizing")) {
+        refreshPlayer(user.username);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [user, refreshPlayer]);
 
   // Smooth 1-second local countdown tick.
   useEffect(() => {
     if (!duel || (duel.status !== "ready_check" && duel.status !== "active" && duel.status !== "pending")) return;
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [duel]);
+  }, [duel?.status]);
 
   const runAction = async (fn) => {
     setActionErr("");
@@ -151,6 +223,8 @@ export default function DuelPage() {
             <span className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 font-mono text-sm font-bold text-white">
               {duel.status === "active"
                 ? `Time Left: ${formatMmSs(secondsLeft)}`
+                : duel.status === "finalizing"
+                ? "Finalizing results..."
                 : duel.status === "ready_check"
                 ? `Ready Check: ${formatMmSs(secondsLeft)}`
                 : duel.status.toUpperCase()}
@@ -171,6 +245,27 @@ export default function DuelPage() {
             <div className="text-right">
               <p className="text-lg font-bold text-sky-400">
                 {duel.scoreboard.challenger_solved}/{duel.problem_count}
+                {duel.status === "active" && duel.challenger?.username && (
+                  <button
+                    type="button"
+                    title={`Refresh @${duel.challenger.username} status`}
+                    aria-label={`Refresh ${duel.challenger.username}`}
+                    disabled={
+                      refreshingPlayer === duel.challenger.username.toLowerCase() ||
+                      (playerCooldowns[duel.challenger.username.toLowerCase()] || 0) > nowMs
+                    }
+                    onClick={() => refreshPlayer(duel.challenger.username)}
+                    className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                  >
+                    <span
+                      className={
+                        refreshingPlayer === duel.challenger.username.toLowerCase() ? "inline-block animate-spin" : ""
+                      }
+                    >
+                      🔄
+                    </span>
+                  </button>
+                )}
               </p>
               <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.challenger_total_seconds)}</p>
             </div>
@@ -195,6 +290,27 @@ export default function DuelPage() {
                 <div className="text-right">
                   <p className="text-lg font-bold text-sky-400">
                     {duel.scoreboard.opponent_solved}/{duel.problem_count}
+                    {duel.status === "active" && duel.opponent?.username && (
+                      <button
+                        type="button"
+                        title={`Refresh @${duel.opponent.username} status`}
+                        aria-label={`Refresh ${duel.opponent.username}`}
+                        disabled={
+                          refreshingPlayer === duel.opponent.username.toLowerCase() ||
+                          (playerCooldowns[duel.opponent.username.toLowerCase()] || 0) > nowMs
+                        }
+                        onClick={() => refreshPlayer(duel.opponent.username)}
+                        className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                      >
+                        <span
+                          className={
+                            refreshingPlayer === duel.opponent.username.toLowerCase() ? "inline-block animate-spin" : ""
+                          }
+                        >
+                          🔄
+                        </span>
+                      </button>
+                    )}
                   </p>
                   <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.opponent_total_seconds)}</p>
                 </div>
@@ -289,6 +405,16 @@ export default function DuelPage() {
             </span>
             {isParticipant && duel.lc_count > 0 && <span>Your LeetCode re-rolls left: {myRerollsLeft}/2</span>}
           </div>
+        </div>
+      )}
+
+      {/* Finalizing banner */}
+      {duel.status === "finalizing" && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
+          <p className="font-semibold text-sky-300">Finalizing results...</p>
+          <p className="mt-1 text-xs text-slate-300">
+            Running final verification for both players. Winners are still decided by exact submission timestamps.
+          </p>
         </div>
       )}
 
@@ -426,12 +552,6 @@ export default function DuelPage() {
                 Started: {formatIST(duel.start_time)} • Ends: {formatIST(duel.end_time)}
               </span>
               <div className="flex gap-2">
-                <button
-                  onClick={loadDuel}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-                >
-                  Check Submissions Now
-                </button>
                 {isParticipant && (
                   <button
                     disabled={busy}

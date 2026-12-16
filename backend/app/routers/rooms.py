@@ -1,8 +1,9 @@
 """Room endpoints: create, join by code, open rooms, lobby controls, ready check, re-roll, live & standings."""
 
+import hashlib
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -55,7 +56,7 @@ def serialize_room(room: Room, db: Session, platform_error: str | None = None) -
             for b in rows
         ]
 
-    return {
+    data = {
         "id": room.id,
         "code": room.code,
         "host_id": room.host_id,
@@ -125,6 +126,50 @@ def serialize_room(room: Room, db: Session, platform_error: str | None = None) -
             for prob in room.problems
         ],
     }
+    digest_source = {k: v for k, v in data.items() if k != "version"}
+    data["version"] = hashlib.sha256(
+        json.dumps(digest_source, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:16]
+    return data
+
+
+def _serialize_room_poll(
+    room: Room,
+    db: Session,
+    *,
+    platform_error: str | None = None,
+    version: str | None = None,
+    known_status: str | None = None,
+) -> dict:
+    """Return minimal delta payload when polling unchanged or live scoreboards, reducing server load."""
+    data = serialize_room(room, db, platform_error=platform_error)
+    current_version = data["version"]
+    if version and version == current_version:
+        return {"unchanged": True, "version": current_version}
+
+    if version and known_status in ("LIVE", "FINALIZING") and room.status == known_status:
+        return {
+            "unchanged": False,
+            "delta": True,
+            "version": current_version,
+            "status": room.status,
+            "platform_error": platform_error,
+            "players": [
+                {
+                    "user_id": p["user"]["id"],
+                    "gave_up": p["gave_up"],
+                    "total_solved": p["total_solved"],
+                    "total_solve_seconds": p["total_solve_seconds"],
+                    "final_rank": p["final_rank"],
+                }
+                for p in data["players"]
+            ],
+            "problem_statuses": {
+                str(prob["id"]): prob["statuses"] for prob in data["problems"]
+            },
+        }
+
+    return data
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -183,11 +228,11 @@ def list_live_rooms(
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """List active READY_CHECK / LIVE rooms available to spectate."""
+    """List active READY_CHECK / LIVE / FINALIZING rooms available to spectate."""
     room_engine.expire_stale_rooms(db)
     rooms = (
         db.query(Room)
-        .filter(Room.status.in_(["READY_CHECK", "LIVE"]))
+        .filter(Room.status.in_(["READY_CHECK", "LIVE", "FINALIZING"]))
         .order_by(Room.created_at.desc())
         .limit(30)
         .all()
@@ -217,7 +262,7 @@ def list_my_rooms(
         .all()
     )
 
-    active = [serialize_room(r, db) for r in my_rooms if r.status in ("WAITING", "READY_CHECK", "LIVE")]
+    active = [serialize_room(r, db) for r in my_rooms if r.status in ("WAITING", "READY_CHECK", "LIVE", "FINALIZING")]
     finished = [serialize_room(r, db) for r in my_rooms if r.status in ("FINISHED", "CANCELLED")]
     invites = [
         serialize_room(r, db)
@@ -244,6 +289,8 @@ def join_room(
 @router.get("/{code}")
 def get_room_detail(
     code: str,
+    version: str | None = Query(default=None),
+    known_status: str | None = Query(default=None),
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -253,7 +300,31 @@ def get_room_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
 
     platform_error = room_engine.check_room_progress(db, room)
-    return serialize_room(room, db, platform_error=platform_error)
+    return _serialize_room_poll(
+        room,
+        db,
+        platform_error=platform_error,
+        version=version,
+        known_status=known_status,
+    )
+
+
+@router.post("/{code}/players/{username}/refresh")
+def refresh_room_player(
+    code: str,
+    username: str,
+    _: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Quick single-player CF/LC check (limited to once per 20 seconds per player)."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        updated, err = room_engine.refresh_single_player(db, room, username)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(updated, db, platform_error=err)
 
 
 @router.put("/{code}/settings")

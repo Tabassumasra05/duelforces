@@ -121,11 +121,13 @@ def mock_cf_user_status(handle: str) -> list[dict]:
     # Give every mock handle 2 baseline solved problems from old 2020/2021 contests, leaving 2023-2026 free for duels.
     subs = [
         {
+            "id": 1,
             "problem": {"contestId": 1350, "index": "B", "name": "Orac and Models", "rating": 1400, "tags": ["dp"]},
             "verdict": "OK",
             "creationTimeSeconds": now_ts - ((s % 10) + 1) * 86400,
         },
         {
+            "id": 2,
             "problem": {"contestId": 1500, "index": "A", "name": "Going Home", "rating": 1800, "tags": ["math"]},
             "verdict": "OK",
             "creationTimeSeconds": now_ts - ((s % 5) + 2) * 86400,
@@ -149,6 +151,7 @@ def mock_cf_user_status(handle: str) -> list[dict]:
             meta = prob_lookup.get((cid, idx), {"name": f"Problem {cid}{idx}", "rating": 1200, "tags": []})
             subs.append(
                 {
+                    "id": 1_000_000 + ev.id,
                     "problem": {
                         "contestId": cid,
                         "index": idx,
@@ -165,6 +168,45 @@ def mock_cf_user_status(handle: str) -> list[dict]:
 
     # Sort newest first just like official Codeforces API
     subs.sort(key=lambda x: x["creationTimeSeconds"], reverse=True)
+    return subs
+
+
+def mock_cf_recent_status(count: int = 1000) -> list[dict]:
+    """Simulate Codeforces problemset.recentStatus across all users in mock mode."""
+    db = SessionLocal()
+    subs: list[dict] = []
+    try:
+        events = (
+            db.query(MockEvent)
+            .filter(MockEvent.platform == "codeforces", MockEvent.event_type == "submission")
+            .order_by(MockEvent.id.desc())
+            .limit(count)
+            .all()
+        )
+        prob_lookup = {(p["contestId"], p["index"]): p for p in MOCK_CF_PROBLEMS}
+        for ev in events:
+            if not ev.problem_key:
+                continue
+            cid_str, idx = ev.problem_key.split(":", 1)
+            cid = int(cid_str)
+            meta = prob_lookup.get((cid, idx), {"name": f"Problem {cid}{idx}", "rating": 1200, "tags": []})
+            subs.append(
+                {
+                    "id": 1_000_000 + ev.id,
+                    "problem": {
+                        "contestId": cid,
+                        "index": idx,
+                        "name": meta["name"],
+                        "rating": meta.get("rating"),
+                        "tags": meta.get("tags", []),
+                    },
+                    "author": {"members": [{"handle": ev.handle}]},
+                    "verdict": ev.verdict or "OK",
+                    "creationTimeSeconds": ev.event_ts,
+                }
+            )
+    finally:
+        db.close()
     return subs
 
 

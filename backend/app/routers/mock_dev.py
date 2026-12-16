@@ -41,14 +41,14 @@ def get_mock_state(
     _require_mock_mode()
     rooms = (
         db.query(Room)
-        .filter(Room.status.in_(["WAITING", "READY_CHECK", "LIVE"]))
+        .filter(Room.status.in_(["WAITING", "READY_CHECK", "LIVE", "FINALIZING"]))
         .order_by(Room.id.desc())
         .limit(20)
         .all()
     )
     duels = (
         db.query(Duel)
-        .filter(Duel.status.in_(["ready_check", "active"]))
+        .filter(Duel.status.in_(["ready_check", "active", "finalizing"]))
         .order_by(Duel.id.desc())
         .limit(10)
         .all()
@@ -155,13 +155,13 @@ def simulate_submission(
         event_ts=now_ts,
     )
     db.add(ev)
-    db.query(Duel).filter(Duel.status == "active").update({"last_checked_at": None})
-    db.query(Room).filter(Room.status == "LIVE").update({"last_checked_at": None})
+    db.query(Duel).filter(Duel.status.in_(["active", "finalizing"])).update({"last_checked_at": None}, synchronize_session=False)
+    db.query(Room).filter(Room.status.in_(["LIVE", "FINALIZING"])).update({"last_checked_at": None}, synchronize_session=False)
     db.commit()
 
-    for d in db.query(Duel).filter(Duel.status == "active").all():
+    for d in db.query(Duel).filter(Duel.status.in_(["active", "finalizing"])).all():
         duel_engine.check_duel_progress(db, d, force=True)
-    for r in db.query(Room).filter(Room.status == "LIVE").all():
+    for r in db.query(Room).filter(Room.status.in_(["LIVE", "FINALIZING"])).all():
         room_engine.check_room_progress(db, r, force=True)
 
     return {"message": f"Simulated {ev.verdict} for {ev.handle} on {ev.problem_key}."}

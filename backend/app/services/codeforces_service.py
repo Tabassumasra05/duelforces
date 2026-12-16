@@ -1,6 +1,6 @@
 """Codeforces official API client with shared 2-second rate limiter, backoff retries, and DB caching."""
 
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 import json
 import random
@@ -35,24 +35,51 @@ class CodeforcesAPIError(Exception):
     """Raised when Codeforces API fails or returns a non-OK status."""
 
 
-class _SharedRateLimiter:
-    """Thread-safe minimum-interval limiter so all CF requests stay under 1 req / 2 sec."""
+class _QueuedRateLimiter:
+    """Thread-safe FIFO-queued rate limiter so all CF requests stay <= 1 per 2s and wait instead of failing."""
 
-    def __init__(self, min_interval: float) -> None:
-        self._lock = threading.Lock()
+    def __init__(self, min_interval: float, max_queue: int = 60, max_wait_seconds: float = 120.0) -> None:
+        self._cond = threading.Condition()
+        self._queue: deque[object] = deque()
         self._last_call = 0.0
         self._min_interval = min_interval
+        self._max_queue = max_queue
+        self._max_wait_seconds = max_wait_seconds
+
+    def queue_depth(self) -> int:
+        with self._cond:
+            return len(self._queue)
 
     def wait(self) -> None:
-        with self._lock:
-            now = time.monotonic()
-            elapsed = now - self._last_call
-            if elapsed < self._min_interval:
-                time.sleep(self._min_interval - elapsed)
-            self._last_call = time.monotonic()
+        ticket = object()
+        deadline = time.monotonic() + self._max_wait_seconds
+        with self._cond:
+            if len(self._queue) >= self._max_queue:
+                raise CodeforcesAPIError("Codeforces request queue is busy. Please retry in a moment.")
+            self._queue.append(ticket)
+            try:
+                while self._queue[0] is not ticket:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise CodeforcesAPIError("Timed out waiting in Codeforces API queue.")
+                    self._cond.wait(timeout=remaining)
+
+                # Reserve our spaced slot while at the head of the queue.
+                now = time.monotonic()
+                elapsed = now - self._last_call
+                if elapsed < self._min_interval:
+                    time.sleep(self._min_interval - elapsed)
+                self._last_call = time.monotonic()
+            finally:
+                # Always remove our ticket (whether front or aborted) and wake the next waiter.
+                try:
+                    self._queue.remove(ticket)
+                except ValueError:
+                    pass
+                self._cond.notify_all()
 
 
-_cf_rate_limiter = _SharedRateLimiter(CF_MIN_INTERVAL_SECONDS)
+_cf_rate_limiter = _QueuedRateLimiter(CF_MIN_INTERVAL_SECONDS)
 
 
 def _cf_get(endpoint: str, params: dict | None = None) -> dict | list:
@@ -122,6 +149,14 @@ def fetch_user_status(handle: str, count: int = 10000) -> list[dict]:
         from app.services.mock_provider import mock_cf_user_status
         return mock_cf_user_status(handle)
     return _cf_get("user.status", {"handle": handle, "from": 1, "count": count})
+
+
+def fetch_recent_status(count: int = 1000) -> list[dict]:
+    """Fetch recent global submissions via Codeforces problemset.recentStatus."""
+    if settings.mock_mode:
+        from app.services.mock_provider import mock_cf_recent_status
+        return mock_cf_recent_status(count=count)
+    return _cf_get("problemset.recentStatus", {"count": count})
 
 
 def ensure_cf_problemset_cached(db: Session, force: bool = False) -> None:

@@ -22,7 +22,7 @@ from app.models import (
     RoomProblem,
     User,
 )
-from app.services import codeforces_service, leetcode_service
+from app.services import codeforces_service, leetcode_service, live_sync_service
 from app.services.codeforces_service import CodeforcesAPIError
 from app.services.leetcode_service import LeetCodeAPIError
 
@@ -32,6 +32,10 @@ ROOM_LOBBY_EXPIRY_MINUTES = 30
 INVITE_EXPIRY_MINUTES = 10
 READY_CHECK_MINUTES = 3
 LIVE_CHECK_INTERVAL_SECONDS = 10
+CF_FALLBACK_INTERVAL_SECONDS = 30
+QUICK_REFRESH_COOLDOWN_SECONDS = 20
+FINALIZE_SYNC_PLAYER_LIMIT = 4
+FINALIZE_BATCH_SIZE = 2
 POST_END_API_GRACE_MINUTES = 30
 MAX_REROLLS_PER_PLAYER = 2
 VALID_LC_DIFFS = {"Easy", "Medium", "Hard"}
@@ -65,7 +69,7 @@ def user_has_active_game(db: Session, user_id: int) -> bool:
         .join(RoomPlayer, RoomPlayer.room_id == Room.id)
         .filter(
             RoomPlayer.user_id == user_id,
-            Room.status.in_(["WAITING", "READY_CHECK", "LIVE"]),
+            Room.status.in_(["WAITING", "READY_CHECK", "LIVE", "FINALIZING"]),
         )
         .first()
     )
@@ -75,7 +79,7 @@ def user_has_active_game(db: Session, user_id: int) -> bool:
     active_duel = (
         db.query(Duel.id)
         .filter(
-            Duel.status.in_(["ready_check", "active"]),
+            Duel.status.in_(["ready_check", "active", "finalizing"]),
             or_(Duel.challenger_id == user_id, Duel.opponent_id == user_id),
         )
         .first()
@@ -896,67 +900,30 @@ def give_up_room(db: Session, room: Room, user: User) -> Room:
     return room
 
 
-def check_room_progress(db: Session, room: Room, force: bool = False) -> str | None:
-    """Check-on-request: expire lobbies/ready checks, poll CF/LC every >=10s when LIVE, score by timestamps."""
-    expire_stale_rooms(db)
-    db.refresh(room)
-
-    if room.status != "LIVE" or not room.start_time or not room.end_time:
-        return None
-
-    now = utcnow()
-    if not force and room.last_checked_at and (now - room.last_checked_at) < timedelta(seconds=LIVE_CHECK_INTERVAL_SECONDS):
-        return None
-
-    room.last_checked_at = now
-    db.commit()
-
+def _apply_submissions_to_room_players(
+    db: Session,
+    room: Room,
+    target_players: list[RoomPlayer],
+    cf_subs: dict[int, list[dict]] | None = None,
+    lc_acs: dict[int, list[dict]] | None = None,
+) -> None:
+    """Update RoomPlayerProblem cells & player totals from CF/LC submissions using exact timestamps."""
     start_ts = _utc_epoch(room.start_time)
     end_ts = _utc_epoch(room.end_time)
-
-    has_cf = any(p.platform == "codeforces" for p in room.problems)
-    has_lc = any(p.platform == "leetcode" for p in room.problems)
-
-    active_players = [p for p in room.players if not p.gave_up]
-    cf_subs: dict[int, list[dict]] = {}
-    lc_acs: dict[int, list[dict]] = {}
-    fetch_error: str | None = None
-
-    if has_cf:
-        try:
-            for rp in active_players:
-                cf_subs[rp.user_id] = codeforces_service.fetch_user_status(rp.user.cf_handle, count=100)
-        except CodeforcesAPIError as exc:
-            fetch_error = f"Codeforces temporarily unavailable ({exc})"
-
-    if has_lc and fetch_error is None:
-        try:
-            for rp in active_players:
-                lc_acs[rp.user_id] = leetcode_service.fetch_lc_recent_ac_slugs(rp.user.lc_username)
-        except LeetCodeAPIError:
-            fetch_error = "LeetCode temporarily unavailable"
-
-    if fetch_error is not None:
-        if now > room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
-            room.status = "CANCELLED"
-            room.cancel_reason = "Platform API unreachable 30 minutes after end time"
-            db.commit()
-        return fetch_error
-
     cell_rows = db.query(RoomPlayerProblem).filter(RoomPlayerProblem.room_id == room.id).all()
     cell_map = {(c.room_problem_id, c.user_id): c for c in cell_rows}
 
     for prob in room.problems:
-        for rp in active_players:
+        for rp in target_players:
             cell = cell_map.get((prob.id, rp.user_id))
             if not cell:
                 continue
-            if prob.platform == "codeforces":
+            if prob.platform == "codeforces" and cf_subs is not None and rp.user_id in cf_subs:
                 cid_str, idx_str = prob.problem_key.split(":", 1)
                 cid = int(cid_str)
                 earliest_ac: int | None = None
                 has_attempt = False
-                for sub in cf_subs.get(rp.user_id, []):
+                for sub in cf_subs[rp.user_id]:
                     ts = int(sub.get("creationTimeSeconds") or 0)
                     if ts < start_ts or ts > end_ts:
                         continue
@@ -965,16 +932,18 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
                         if sub.get("verdict") == "OK":
                             if earliest_ac is None or ts < earliest_ac:
                                 earliest_ac = ts
-                        else:
+                        elif sub.get("verdict") not in (None, "TESTING"):
                             has_attempt = True
                 if earliest_ac is not None:
-                    cell.status = "solved"
-                    cell.solve_seconds = max(0, earliest_ac - start_ts)
+                    solve_secs = max(0, earliest_ac - start_ts)
+                    if cell.status != "solved" or cell.solve_seconds is None or solve_secs < cell.solve_seconds:
+                        cell.status = "solved"
+                        cell.solve_seconds = solve_secs
                 elif has_attempt and cell.status != "solved":
                     cell.status = "attempted"
-            else:
+            elif prob.platform == "leetcode" and lc_acs is not None and rp.user_id in lc_acs:
                 earliest_ac = None
-                for item in lc_acs.get(rp.user_id, []):
+                for item in lc_acs[rp.user_id]:
                     ts = int(item.get("timestamp") or 0)
                     if ts < start_ts or ts > end_ts:
                         continue
@@ -982,10 +951,11 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
                         if earliest_ac is None or ts < earliest_ac:
                             earliest_ac = ts
                 if earliest_ac is not None:
-                    cell.status = "solved"
-                    cell.solve_seconds = max(0, earliest_ac - start_ts)
+                    solve_secs = max(0, earliest_ac - start_ts)
+                    if cell.status != "solved" or cell.solve_seconds is None or solve_secs < cell.solve_seconds:
+                        cell.status = "solved"
+                        cell.solve_seconds = solve_secs
 
-    # Recompute each player's solved count & total solve seconds
     for rp in room.players:
         my_cells = [c for c in cell_rows if c.user_id == rp.user_id and c.status == "solved"]
         rp.total_solved = len(my_cells)
@@ -994,8 +964,236 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
     db.commit()
     db.refresh(room)
 
+
+def _verify_single_room_player(db: Session, room: Room, rp: RoomPlayer, cf_count: int = 20) -> None:
+    """Fetch only one player's recent CF/LC submissions and apply timestamp scoring to the room."""
+    has_cf = any(p.platform == "codeforces" for p in room.problems)
+    has_lc = any(p.platform == "leetcode" for p in room.problems)
+    cf_subs: dict[int, list[dict]] | None = None
+    lc_acs: dict[int, list[dict]] | None = None
+
+    if has_cf and rp.user and rp.user.cf_handle:
+        cf_subs = {rp.user_id: codeforces_service.fetch_user_status(rp.user.cf_handle, count=cf_count)}
+    if has_lc and rp.user and rp.user.lc_username:
+        lc_acs = {rp.user_id: leetcode_service.fetch_lc_recent_ac_slugs(rp.user.lc_username)}
+
+    _apply_submissions_to_room_players(db, room, [rp], cf_subs=cf_subs, lc_acs=lc_acs)
+
+
+def _enter_finalizing(db: Session, room: Room) -> None:
+    """Transition LIVE -> FINALIZING so final per-player verification runs before scoring Elo."""
+    if room.status in ("FINALIZING", "FINISHED", "CANCELLED"):
+        return
+    room.status = "FINALIZING"
+    for rp in room.players:
+        # Forfeited players do not need extra API verification.
+        rp.final_verified = bool(rp.gave_up)
+    db.commit()
+    db.refresh(room)
+
+
+def _process_finalizing_room_queue(db: Session, focus_room: Room) -> str | None:
+    """Run final per-player verification before finalizing results, batching when many games end at once."""
+    db.refresh(focus_room)
+    if focus_room.status != "FINALIZING":
+        return None
+
+    pending_room_players = (
+        db.query(RoomPlayer)
+        .join(Room, Room.id == RoomPlayer.room_id)
+        .filter(
+            Room.status == "FINALIZING",
+            RoomPlayer.gave_up == False,  # noqa: E712
+            RoomPlayer.final_verified == False,  # noqa: E712
+        )
+        .order_by(Room.end_time.asc(), Room.id.asc(), RoomPlayer.id.asc())
+        .all()
+    )
+    pending_duel_checks = (
+        db.query(Duel)
+        .filter(Duel.status == "finalizing")
+        .count()
+    ) * 2
+    total_queued = len(pending_room_players) + pending_duel_checks
+
+    # If queue is small, finish all unverified active players of focus_room in one shot.
+    if total_queued <= FINALIZE_SYNC_PLAYER_LIMIT:
+        targets = [p for p in focus_room.players if not p.gave_up and not p.final_verified]
+    else:
+        # Many games ended together (or large Battle Room): process FIFO batch across queued games.
+        focus_targets = [p for p in pending_room_players if p.room_id == focus_room.id][:FINALIZE_BATCH_SIZE]
+        other_targets = [p for p in pending_room_players if p.room_id != focus_room.id]
+        targets = (other_targets[:1] + focus_targets)[:FINALIZE_BATCH_SIZE] if other_targets else focus_targets
+
+    now = utcnow()
+    touched_room_ids: set[int] = set()
+    for rp in targets:
+        target_room = rp.room
+        try:
+            _verify_single_room_player(db, target_room, rp, cf_count=25)
+            rp.final_verified = True
+            db.commit()
+            touched_room_ids.add(target_room.id)
+        except CodeforcesAPIError as exc:
+            if target_room.end_time and now > target_room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
+                target_room.status = "CANCELLED"
+                target_room.cancel_reason = "Platform API unreachable 30 minutes after end time"
+                db.commit()
+                return None
+            return f"Codeforces temporarily unavailable ({exc})"
+        except LeetCodeAPIError:
+            if target_room.end_time and now > target_room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
+                target_room.status = "CANCELLED"
+                target_room.cancel_reason = "Platform API unreachable 30 minutes after end time"
+                db.commit()
+                return None
+            return "LeetCode temporarily unavailable"
+
+    touched_room_ids.add(focus_room.id)
+    for rid in touched_room_ids:
+        r = db.query(Room).filter(Room.id == rid).first()
+        if not r or r.status != "FINALIZING":
+            continue
+        remaining = [p for p in r.players if not p.gave_up and not p.final_verified]
+        if not remaining:
+            finalize_room(db, r)
+
+    db.refresh(focus_room)
+    return None
+
+
+def refresh_single_player(db: Session, room: Room, username: str) -> tuple[Room, str | None]:
+    """Quick per-player check (user.status count=20), limited to once per 20s per player."""
+    expire_stale_rooms(db)
+    db.refresh(room)
+
+    if room.status not in ("LIVE", "FINALIZING") or not room.start_time or not room.end_time:
+        raise RoomEngineError("Player refresh is only available while a match is live.")
+
+    target_name = username.strip().lower()
+    rp = next((p for p in room.players if p.user and p.user.username.lower() == target_name), None)
+    if not rp:
+        raise RoomEngineError("Player not found in this room.")
+    if rp.gave_up:
+        return room, None
+
+    now = utcnow()
+    if (
+        rp.last_quick_checked_at is not None
+        and (now - rp.last_quick_checked_at) < timedelta(seconds=QUICK_REFRESH_COOLDOWN_SECONDS)
+    ):
+        return room, None
+
+    rp.last_quick_checked_at = now
+    db.commit()
+
+    fetch_err: str | None = None
+    try:
+        _verify_single_room_player(db, room, rp, cf_count=20)
+        if room.status == "FINALIZING":
+            rp.final_verified = True
+            db.commit()
+    except CodeforcesAPIError as exc:
+        fetch_err = f"Codeforces temporarily unavailable ({exc})"
+    except LeetCodeAPIError:
+        fetch_err = "LeetCode temporarily unavailable"
+
+    active_players = [p for p in room.players if not p.gave_up]
+    all_active_done = bool(active_players) and all(p.total_solved == room.problem_count for p in active_players)
+    if room.status == "LIVE" and (all_active_done or now >= room.end_time or len(active_players) <= 1):
+        _enter_finalizing(db, room)
+        err2 = _process_finalizing_room_queue(db, room)
+        if err2:
+            fetch_err = err2
+    elif room.status == "FINALIZING":
+        err2 = _process_finalizing_room_queue(db, room)
+        if err2:
+            fetch_err = err2
+
+    db.refresh(room)
+    return room, fetch_err
+
+
+def check_room_progress(db: Session, room: Room, force: bool = False) -> str | None:
+    """Check-on-request: shared 10s CF recentStatus poller, 30s CF fallback, LC check, and queued finalization."""
+    expire_stale_rooms(db)
+    db.refresh(room)
+
+    if room.status == "FINALIZING":
+        return _process_finalizing_room_queue(db, room)
+
+    if room.status != "LIVE" or not room.start_time or not room.end_time:
+        return None
+
+    now = utcnow()
+    has_cf = any(p.platform == "codeforces" for p in room.problems)
+    has_lc = any(p.platform == "leetcode" for p in room.problems)
+    active_players = [p for p in room.players if not p.gave_up]
+    fetch_error: str | None = None
+
+    # 1. Shared global CF poller (1 call per 10s across ALL live duels and battle rooms).
+    cf_high_traffic = False
+    if has_cf:
+        recent_err, cf_high_traffic = live_sync_service.poll_global_cf_recent_submissions(db, force=force)
+        db.refresh(room)
+        if recent_err:
+            fetch_error = recent_err
+
+        # 2. 30s per-player fallback only if recentStatus failed or heavy CF traffic wrapped past 1000 rows.
+        fallback_due = (
+            room.last_cf_fallback_at is None
+            or (now - room.last_cf_fallback_at) >= timedelta(seconds=CF_FALLBACK_INTERVAL_SECONDS)
+        )
+        if (cf_high_traffic or recent_err is not None) and fallback_due:
+            room.last_cf_fallback_at = now
+            db.commit()
+            cell_rows = db.query(RoomPlayerProblem).filter(RoomPlayerProblem.room_id == room.id).all()
+            cf_prob_ids = {p.id for p in room.problems if p.platform == "codeforces"}
+            cf_subs: dict[int, list[dict]] = {}
+            try:
+                for rp in active_players:
+                    needs_cf = any(
+                        c.user_id == rp.user_id and c.room_problem_id in cf_prob_ids and c.status != "solved"
+                        for c in cell_rows
+                    )
+                    if needs_cf and rp.user and rp.user.cf_handle:
+                        cf_subs[rp.user_id] = codeforces_service.fetch_user_status(rp.user.cf_handle, count=20)
+                if cf_subs:
+                    _apply_submissions_to_room_players(db, room, active_players, cf_subs=cf_subs)
+                fetch_error = None
+            except CodeforcesAPIError as exc:
+                fetch_error = f"Codeforces temporarily unavailable ({exc})"
+
+    # 3. LeetCode check (max once every 10s per room).
+    lc_due = (
+        force
+        or room.last_checked_at is None
+        or (now - room.last_checked_at) >= timedelta(seconds=LIVE_CHECK_INTERVAL_SECONDS)
+    )
+    if has_lc and lc_due:
+        room.last_checked_at = now
+        db.commit()
+        lc_acs: dict[int, list[dict]] = {}
+        try:
+            for rp in active_players:
+                if rp.user and rp.user.lc_username:
+                    lc_acs[rp.user_id] = leetcode_service.fetch_lc_recent_ac_slugs(rp.user.lc_username)
+            if lc_acs:
+                _apply_submissions_to_room_players(db, room, active_players, lc_acs=lc_acs)
+        except LeetCodeAPIError:
+            fetch_error = "LeetCode temporarily unavailable"
+
+    if fetch_error is not None and now > room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
+        room.status = "CANCELLED"
+        room.cancel_reason = "Platform API unreachable 30 minutes after end time"
+        db.commit()
+        return fetch_error
+
+    active_players = [p for p in room.players if not p.gave_up]
     all_active_done = bool(active_players) and all(p.total_solved == room.problem_count for p in active_players)
     if all_active_done or now >= room.end_time or len(active_players) <= 1:
-        finalize_room(db, room)
+        _enter_finalizing(db, room)
+        final_err = _process_finalizing_room_queue(db, room)
+        return final_err or fetch_error
 
-    return None
+    return fetch_error

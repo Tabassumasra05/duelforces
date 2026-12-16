@@ -1,6 +1,6 @@
 // Room Lobby + Live Match + Standings page (/room/:code) supporting Duel Room, Battle Room, and Quick Match.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
@@ -30,38 +30,130 @@ export default function RoomPage() {
   const [editingSettings, setEditingSettings] = useState(false);
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [refreshingPlayer, setRefreshingPlayer] = useState(null);
+  const [playerCooldowns, setPlayerCooldowns] = useState({});
+  const roomStateRef = useRef(null);
+  roomStateRef.current = room;
 
-  const loadRoom = useCallback(async () => {
+  const mergeRoomDelta = useCallback((deltaPayload) => {
+    setRoom((prev) => {
+      if (!prev) return prev;
+      const pMap = new Map((deltaPayload.players || []).map((u) => [u.user_id, u]));
+      return {
+        ...prev,
+        version: deltaPayload.version,
+        status: deltaPayload.status,
+        platform_error: deltaPayload.platform_error ?? null,
+        players: prev.players.map((p) => {
+          const upd = pMap.get(p.user.id);
+          if (!upd) return p;
+          return {
+            ...p,
+            gave_up: upd.gave_up,
+            total_solved: upd.total_solved,
+            total_solve_seconds: upd.total_solve_seconds,
+            final_rank: upd.final_rank,
+          };
+        }),
+        problems: prev.problems.map((prob) => {
+          const statuses = deltaPayload.problem_statuses?.[String(prob.id)];
+          return statuses ? { ...prob, statuses } : prob;
+        }),
+      };
+    });
+  }, []);
+
+  const loadRoom = useCallback(async (useDelta = false) => {
     try {
-      const data = await api.get(`/api/rooms/${code}`);
-      setRoom(data);
+      const cur = roomStateRef.current;
+      let path = `/api/rooms/${code}`;
+      if (useDelta && cur?.version) {
+        const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
+        path = `${path}?${params.toString()}`;
+      }
+      const data = await api.get(path);
+      if (data?.unchanged) {
+        setError("");
+        return;
+      }
+      if (data?.delta) {
+        mergeRoomDelta(data);
+      } else {
+        setRoom(data);
+      }
       setError("");
     } catch (err) {
       setError(err.message || "Room not found.");
     } finally {
       setLoading(false);
     }
-  }, [code]);
+  }, [code, mergeRoomDelta]);
+
+  const refreshPlayer = useCallback(
+    async (username) => {
+      const key = username.toLowerCase();
+      const until = playerCooldowns[key] || 0;
+      if (Date.now() < until || refreshingPlayer === key) return;
+      setRefreshingPlayer(key);
+      try {
+        const updated = await api.post(`/api/rooms/${code}/players/${encodeURIComponent(username)}/refresh`);
+        setRoom(updated);
+        setPlayerCooldowns((prev) => ({ ...prev, [key]: Date.now() + 20000 }));
+      } catch (err) {
+        setActionErr(err.message || "Could not refresh player.");
+      } finally {
+        setRefreshingPlayer(null);
+      }
+    },
+    [code, playerCooldowns, refreshingPlayer]
+  );
 
   useEffect(() => {
-    loadRoom();
+    loadRoom(false);
   }, [loadRoom]);
 
-  // Poll every 3 seconds in WAITING / READY_CHECK, and every 10 seconds when LIVE.
+  // Poll every 5s in WAITING / READY_CHECK / FINALIZING, and every 10s when LIVE.
   useEffect(() => {
     if (!room) return;
-    if (room.status !== "WAITING" && room.status !== "READY_CHECK" && room.status !== "LIVE") return;
-    const ms = room.status === "LIVE" ? 10000 : 3000;
-    const t = setInterval(loadRoom, ms);
+    if (
+      room.status !== "WAITING" &&
+      room.status !== "READY_CHECK" &&
+      room.status !== "LIVE" &&
+      room.status !== "FINALIZING"
+    ) {
+      return;
+    }
+    const ms = room.status === "LIVE" ? 10000 : 5000;
+    const t = setInterval(() => loadRoom(true), ms);
     return () => clearInterval(t);
-  }, [room, loadRoom]);
+  }, [room?.status, loadRoom]);
+
+  // Trigger a quick per-player check when returning to the browser tab (20s cooldown per player).
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const cur = roomStateRef.current;
+      if (!cur || !user) return;
+      const mine = cur.players?.find((p) => p.user.id === user.id && !p.gave_up);
+      if (mine && (cur.status === "LIVE" || cur.status === "FINALIZING")) {
+        refreshPlayer(mine.user.username);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [user, refreshPlayer]);
 
   // Local 1-second timer tick.
   useEffect(() => {
-    if (!room || (room.status !== "WAITING" && room.status !== "READY_CHECK" && room.status !== "LIVE")) return;
+    if (
+      !room ||
+      (room.status !== "WAITING" && room.status !== "READY_CHECK" && room.status !== "LIVE")
+    ) {
+      return;
+    }
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [room]);
+  }, [room?.status]);
 
   const runAction = async (fn) => {
     setActionErr("");
@@ -187,6 +279,8 @@ export default function RoomPage() {
           <div className="rounded-md border border-slate-700 bg-slate-950 px-3.5 py-1.5 font-mono text-sm font-bold text-white">
             {room.status === "LIVE"
               ? `Time Left: ${formatMmSs(secondsLeft)}`
+              : room.status === "FINALIZING"
+              ? "Finalizing results..."
               : room.status === "READY_CHECK"
               ? `Ready Check: ${formatMmSs(secondsLeft)}`
               : room.status === "WAITING"
@@ -363,6 +457,16 @@ export default function RoomPage() {
         </div>
       )}
 
+      {/* FINALIZING RESULTS QUEUE STATE */}
+      {room.status === "FINALIZING" && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
+          <p className="font-semibold text-sky-300">Finalizing results...</p>
+          <p className="mt-1 text-xs text-slate-300">
+            Running one final verification for every player. Results still use exact submission timestamps.
+          </p>
+        </div>
+      )}
+
       {/* FINISHED PODIUM & RESULT */}
       {(room.status === "FINISHED" || room.status === "CANCELLED") && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
@@ -414,21 +518,19 @@ export default function RoomPage() {
         </div>
       )}
 
-      {/* MINI-ICPC LIVE SCOREBOARD & STANDINGS (LIVE or FINISHED) */}
-      {(room.status === "LIVE" || room.status === "FINISHED") && (
+      {/* MINI-ICPC LIVE SCOREBOARD & STANDINGS (LIVE, FINALIZING, or FINISHED) */}
+      {(room.status === "LIVE" || room.status === "FINALIZING" || room.status === "FINISHED") && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">
-              {room.status === "LIVE" ? "Live Scoreboard" : "Final Scoreboard"}
+              {room.status === "LIVE"
+                ? "Live Scoreboard"
+                : room.status === "FINALIZING"
+                ? "Finalizing Results..."
+                : "Final Scoreboard"}
             </h2>
             {room.status === "LIVE" && (
               <div className="flex gap-2">
-                <button
-                  onClick={loadRoom}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-                >
-                  Check Submissions Now
-                </button>
                 {myPlayer && !myPlayer.gave_up && (
                   <button
                     disabled={busy}
@@ -478,7 +580,30 @@ export default function RoomPage() {
                         {p.gave_up && <span className="ml-1.5 text-[11px] text-red-400">(Gave up)</span>}
                       </td>
                       <td className="py-2.5 pr-3 font-bold text-sky-400">
-                        {p.total_solved}/{room.problem_count}
+                        <span>
+                          {p.total_solved}/{room.problem_count}
+                        </span>
+                        {room.status === "LIVE" && !p.gave_up && (
+                          <button
+                            type="button"
+                            title={`Refresh @${p.user.username} status`}
+                            aria-label={`Refresh ${p.user.username}`}
+                            disabled={
+                              refreshingPlayer === p.user.username.toLowerCase() ||
+                              (playerCooldowns[p.user.username.toLowerCase()] || 0) > nowMs
+                            }
+                            onClick={() => refreshPlayer(p.user.username)}
+                            className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                          >
+                            <span
+                              className={
+                                refreshingPlayer === p.user.username.toLowerCase() ? "inline-block animate-spin" : ""
+                              }
+                            >
+                              🔄
+                            </span>
+                          </button>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-slate-300">{formatMmSs(p.total_solve_seconds)}</td>
                       {room.problems.map((prob) => {
