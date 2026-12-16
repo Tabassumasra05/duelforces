@@ -10,6 +10,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [slowWakeup, setSlowWakeup] = useState(false);
   const [mockMode, setMockMode] = useState(false);
+  const [environment, setEnvironment] = useState("development");
 
   useEffect(() => {
     return subscribeSlowRequest(setSlowWakeup);
@@ -22,12 +23,14 @@ export function AuthProvider({ children }) {
         api.get("/api/auth/me"),
       ]);
       setMockMode(Boolean(health?.mock_mode));
+      setEnvironment(health?.environment || "development");
       setUser(me);
       return me;
     } catch {
       try {
         const health = await api.get("/api/health");
         setMockMode(Boolean(health?.mock_mode));
+        setEnvironment(health?.environment || "development");
       } catch {
         // ignore
       }
@@ -51,7 +54,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, slowWakeup, mockMode, refreshMe, logout }}>
+    <AuthContext.Provider value={{ user, setUser, loading, slowWakeup, mockMode, environment, refreshMe, logout }}>
       {children}
     </AuthContext.Provider>
   );
