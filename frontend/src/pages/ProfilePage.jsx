@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
-import ChallengeForm from "../components/ChallengeForm";
 import RatingGraph from "../components/RatingGraph";
+import RoomForm from "../components/RoomForm";
 import { useAuth } from "../context/AuthContext";
 import { formatIST } from "../utils/time";
 
@@ -352,10 +352,10 @@ export default function ProfilePage() {
       </div>
 
       {challengeOpen && !is_own_profile && (
-        <ChallengeForm
-          initialOpponent={user.username}
-          opponentCfRating={codeforces?.rating || null}
-          onCreated={(d) => navigate(`/duels/${d.id}`)}
+        <RoomForm
+          mode="DUEL"
+          initialInvitedUsername={user.username}
+          onSuccess={(r) => navigate(`/room/${r.code}`)}
           onCancel={() => setChallengeOpen(false)}
         />
       )}
@@ -790,6 +790,26 @@ export default function ProfilePage() {
           })}
         </div>
 
+        {/* Mode breakdown (Quick Match, Duel Room, Battle Room) */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            { key: "quick_match", label: "Quick Match" },
+            { key: "duel", label: "Duel Room" },
+            { key: "battle", label: "Battle Room" },
+          ].map(({ key, label }) => {
+            const st = duel_stats.by_mode?.[key] || { played: 0, wins: 0, losses: 0, draws: 0 };
+            return (
+              <div key={key} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                <p className="font-semibold uppercase text-sky-400">{label}</p>
+                <p className="mt-1 text-slate-400">
+                  {st.played} played • {st.wins}W / {st.losses}L / {st.draws}D
+                  {key === "battle" && st.best_finish ? ` • Best #${st.best_finish}` : ""}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+
         {/* Duel history filters */}
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -818,16 +838,19 @@ export default function ProfilePage() {
           <p className="text-xs text-slate-500">No completed duels matching these filters yet.</p>
         ) : (
           <div className="space-y-2 text-xs">
-            {filteredHistory.map((d) => (
+            {filteredHistory.map((d, idx) => (
               <Link
-                key={d.duel_id}
-                to={`/duels/${d.duel_id}`}
+                key={idx}
+                to={d.room_code ? `/room/${d.room_code}` : `/duels/${d.duel_id}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 hover:border-sky-500/40"
               >
                 <span>
-                  vs @{d.opponent_username} ({d.platform})
+                  {d.mode ? `[${d.mode.replace("_", " ")}] ` : ""}
+                  {d.opponent_username?.includes("Battle") ? d.opponent_username : `vs @${d.opponent_username}`} ({d.platform})
                 </span>
-                <span className="font-semibold uppercase text-sky-400">{d.outcome}</span>
+                <span className="font-semibold uppercase text-sky-400">
+                  {d.mode === "BATTLE" && d.final_rank ? `#${d.final_rank}` : d.outcome}
+                </span>
               </Link>
             ))}
           </div>

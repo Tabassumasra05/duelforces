@@ -11,6 +11,7 @@ export default function LeaderboardsPage() {
   const [sortBy, setSortBy] = useState("combined");
   const [order, setOrder] = useState("desc");
   const [platform, setPlatform] = useState("all");
+  const [mode, setMode] = useState("all");
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -28,13 +29,14 @@ export default function LeaderboardsPage() {
         setRows(res);
       } else {
         params.set("platform", platform);
+        params.set("mode", mode);
         const res = await api.get(`/api/leaderboards/duel?${params.toString()}`);
         setRows(res);
       }
     } finally {
       setLoading(false);
     }
-  }, [board, institute, country, sortBy, order, platform]);
+  }, [board, institute, country, sortBy, order, platform, mode]);
 
   useEffect(() => {
     loadBoard();
@@ -95,16 +97,28 @@ export default function LeaderboardsPage() {
           className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
         />
         {board === "duel" && (
-          <select
-            value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-          >
-            <option value="all">All Platforms (Stats)</option>
-            <option value="codeforces">Codeforces</option>
-            <option value="leetcode">LeetCode</option>
-            <option value="mix">Mix</option>
-          </select>
+          <>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="all">All Modes</option>
+              <option value="quick_match">Quick Match</option>
+              <option value="duel">Duel Room</option>
+              <option value="battle">Battle Room</option>
+            </select>
+            <select
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="all">All Platforms (Stats)</option>
+              <option value="codeforces">Codeforces</option>
+              <option value="leetcode">LeetCode</option>
+              <option value="mix">Mix</option>
+            </select>
+          </>
         )}
         {board === "duel" && (
           <span className="text-xs text-slate-400">Requires at least 3 completed rated games to qualify.</span>

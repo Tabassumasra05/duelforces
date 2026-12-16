@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import Base, engine
-from app.routers import admin, auth, codeforces, duels, leaderboards, leetcode, mock_dev, notifications, rooms, users
+from app.routers import admin, auth, codeforces, duels, leaderboards, leetcode, matchmaking, mock_dev, notifications, rooms, users
 
 # Create database tables automatically on startup (safe for local SQLite & fresh Postgres).
 Base.metadata.create_all(bind=engine)
@@ -32,6 +32,7 @@ app.include_router(codeforces.router)
 app.include_router(leetcode.router)
 app.include_router(duels.router)
 app.include_router(rooms.router)
+app.include_router(matchmaking.router)
 app.include_router(notifications.router)
 app.include_router(leaderboards.router)
 app.include_router(mock_dev.router)

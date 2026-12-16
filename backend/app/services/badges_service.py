@@ -1,4 +1,4 @@
-"""Achievement and badge evaluation engine for duel milestones, coding volume, CF rank, and consistency."""
+"""Achievement and badge evaluation engine for duel, battle, quick match, coding volume, CF rank, and consistency."""
 
 import json
 from sqlalchemy.orm import Session
@@ -8,21 +8,28 @@ from app.models import (
     Duel,
     LeetCodeProfileCache,
     Notification,
+    Room,
+    RoomPlayer,
+    RoomPlayerProblem,
     User,
     UserBadge,
 )
 
 BADGE_CATALOG = {
-    "first_duel": ("First Duel", "Completed your first 1v1 duel."),
-    "first_win": ("First Win", "Won your first 1v1 duel."),
+    "first_duel": ("First Duel", "Completed your first coding duel."),
+    "first_win": ("First Win", "Won your first coding duel."),
+    "first_quick_match": ("First Quick Match", "Completed your first ranked Quick Match."),
+    "battle_winner": ("Battle Winner", "Finished 1st in a Battle Room."),
+    "podium_10": ("Podium x10", "Finished in the top 3 in 10 Battle Rooms."),
+    "room_host_10": ("Room Host", "Hosted 10 completed games."),
     "wins_10": ("10 Duel Wins", "Won 10 coding duels."),
     "wins_50": ("50 Duel Wins", "Won 50 coding duels."),
     "streak_3": ("3-Win Streak", "Won 3 duels in a row."),
     "streak_5": ("5-Win Streak", "Won 5 duels in a row."),
     "giant_slayer": ("Giant Slayer", "Defeated an opponent rated 200+ Duel Elo higher."),
     "speed_demon": ("Speed Demon", "Solved a duel problem in under 5 minutes."),
-    "clean_sweep": ("Clean Sweep", "Won a 3 or 5 problem duel solving every problem."),
-    "platform_master": ("Platform Master", "Won duels on both Codeforces and LeetCode."),
+    "clean_sweep": ("Clean Sweep", "Won a 3 or 5 problem game solving every problem."),
+    "platform_master": ("Platform Master", "Won games on both Codeforces and LeetCode."),
     "solved_100": ("100 Solved", "Solved 100+ combined problems across CF and LeetCode."),
     "solved_250": ("250 Solved", "Solved 250+ combined problems across CF and LeetCode."),
     "solved_500": ("500 Solved", "Solved 500+ combined problems across CF and LeetCode."),
@@ -43,6 +50,8 @@ def _award(
     existing_slugs: set[str],
     newly_awarded: list[UserBadge],
     duel_id: int | None = None,
+    room_id: int | None = None,
+    link: str | None = None,
 ) -> None:
     if slug in existing_slugs:
         return
@@ -53,6 +62,7 @@ def _award(
         name=name,
         description=desc,
         duel_id=duel_id,
+        room_id=room_id,
     )
     db.add(badge)
     db.add(
@@ -61,7 +71,7 @@ def _award(
             kind="badge",
             title=f"Badge Unlocked: {name}",
             body=desc,
-            link=f"/duels/{duel_id}" if duel_id else None,
+            link=link,
         )
     )
     existing_slugs.add(slug)
@@ -72,7 +82,7 @@ def evaluate_badges_for_user(
     db: Session,
     user: User,
     triggering_duel: Duel | None = None,
-    triggering_room=None,
+    triggering_room: Room | None = None,
 ) -> list[UserBadge]:
     """Check all badge criteria for a user and persist any newly unlocked badges."""
     existing_slugs = {
@@ -80,62 +90,114 @@ def evaluate_badges_for_user(
     }
     newly_awarded: list[UserBadge] = []
     duel_id = triggering_duel.id if triggering_duel else None
+    room_id = triggering_room.id if triggering_room else None
+    link = f"/room/{triggering_room.code}" if triggering_room else (f"/duels/{duel_id}" if duel_id else None)
 
     # 1. Duel count, wins, streaks
     if user.duels_played >= 1:
-        _award(db, user.id, "first_duel", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "first_duel", existing_slugs, newly_awarded, duel_id, room_id, link)
     if user.duel_wins >= 1:
-        _award(db, user.id, "first_win", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "first_win", existing_slugs, newly_awarded, duel_id, room_id, link)
     if user.duel_wins >= 10:
-        _award(db, user.id, "wins_10", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "wins_10", existing_slugs, newly_awarded, duel_id, room_id, link)
     if user.duel_wins >= 50:
-        _award(db, user.id, "wins_50", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "wins_50", existing_slugs, newly_awarded, duel_id, room_id, link)
     if user.best_streak >= 3:
-        _award(db, user.id, "streak_3", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "streak_3", existing_slugs, newly_awarded, duel_id, room_id, link)
     if user.best_streak >= 5:
-        _award(db, user.id, "streak_5", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "streak_5", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-    # 2. Platform Master (won on both CF and LC)
+    # 2. Room-wide milestones: First Quick Match, Battle Winner, Podium x10, Room Host
+    finished_rps = (
+        db.query(RoomPlayer, Room)
+        .join(Room, Room.id == RoomPlayer.room_id)
+        .filter(RoomPlayer.user_id == user.id, Room.status == "FINISHED")
+        .all()
+    )
+    if any(r.mode == "QUICK_MATCH" for _, r in finished_rps):
+        _award(db, user.id, "first_quick_match", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    battle_podiums = 0
+    battle_wins = 0
     won_platforms = {
         d.platform
         for d in db.query(Duel).filter(Duel.status == "completed", Duel.winner_id == user.id).all()
     }
-    if "codeforces" in won_platforms and "leetcode" in won_platforms:
-        _award(db, user.id, "platform_master", existing_slugs, newly_awarded, duel_id)
+    for rp, r in finished_rps:
+        if rp.final_rank == 1:
+            won_platforms.add(r.platform)
+        if r.mode == "BATTLE":
+            if rp.final_rank == 1:
+                battle_wins += 1
+            if rp.final_rank is not None and rp.final_rank <= 3:
+                battle_podiums += 1
 
-    # 3. Triggering-duel specific badges: Giant Slayer, Speed Demon, Clean Sweep
+    if battle_wins >= 1:
+        _award(db, user.id, "battle_winner", existing_slugs, newly_awarded, duel_id, room_id, link)
+    if battle_podiums >= 10:
+        _award(db, user.id, "podium_10", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    hosted_count = db.query(Room).filter(Room.host_id == user.id, Room.status == "FINISHED").count()
+    if hosted_count >= 10:
+        _award(db, user.id, "room_host_10", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    if "codeforces" in won_platforms and "leetcode" in won_platforms:
+        _award(db, user.id, "platform_master", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    # 3A. Triggering legacy Duel badges
     if triggering_duel and triggering_duel.status == "completed":
         is_challenger = triggering_duel.challenger_id == user.id
         role = "challenger" if is_challenger else "opponent"
 
-        # Speed Demon: any problem solved in < 300 seconds
         for p in triggering_duel.problems:
             st = getattr(p, f"{role}_status")
             sec = getattr(p, f"{role}_solve_seconds")
             if st == "solved" and sec is not None and sec < 300:
-                _award(db, user.id, "speed_demon", existing_slugs, newly_awarded, duel_id)
+                _award(db, user.id, "speed_demon", existing_slugs, newly_awarded, duel_id, room_id, link)
                 break
 
         if triggering_duel.winner_id == user.id:
-            # Giant Slayer: beat someone 200+ duel rating higher before the match
-            my_before = (
-                triggering_duel.challenger_rating_before
-                if is_challenger
-                else triggering_duel.opponent_rating_before
-            )
-            opp_before = (
-                triggering_duel.opponent_rating_before
-                if is_challenger
-                else triggering_duel.challenger_rating_before
-            )
+            my_before = triggering_duel.challenger_rating_before if is_challenger else triggering_duel.opponent_rating_before
+            opp_before = triggering_duel.opponent_rating_before if is_challenger else triggering_duel.challenger_rating_before
             if my_before is not None and opp_before is not None and (opp_before - my_before) >= 200:
-                _award(db, user.id, "giant_slayer", existing_slugs, newly_awarded, duel_id)
+                _award(db, user.id, "giant_slayer", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-            # Clean Sweep: win a 3 or 5 problem duel solving every problem
             if triggering_duel.problem_count in (3, 5):
                 solved_cnt = sum(1 for p in triggering_duel.problems if getattr(p, f"{role}_status") == "solved")
                 if solved_cnt == triggering_duel.problem_count:
-                    _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id)
+                    _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    # 3B. Triggering Room badges (Speed Demon, Giant Slayer, Clean Sweep)
+    if triggering_room and triggering_room.status == "FINISHED":
+        my_rp = next((p for p in triggering_room.players if p.user_id == user.id), None)
+        if my_rp:
+            my_cells = (
+                db.query(RoomPlayerProblem)
+                .filter(
+                    RoomPlayerProblem.room_id == triggering_room.id,
+                    RoomPlayerProblem.user_id == user.id,
+                    RoomPlayerProblem.status == "solved",
+                )
+                .all()
+            )
+            if any(c.solve_seconds is not None and c.solve_seconds < 300 for c in my_cells):
+                _award(db, user.id, "speed_demon", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+            if my_rp.final_rank == 1:
+                # Beat someone 200+ rating higher who ranked worse
+                beat_giant = any(
+                    p.user_id != user.id
+                    and (p.final_rank or 999) > 1
+                    and p.rating_before is not None
+                    and my_rp.rating_before is not None
+                    and (p.rating_before - my_rp.rating_before) >= 200
+                    for p in triggering_room.players
+                )
+                if beat_giant:
+                    _award(db, user.id, "giant_slayer", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+                if triggering_room.problem_count in (3, 5) and my_rp.total_solved == triggering_room.problem_count:
+                    _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id, room_id, link)
 
     # 4. Combined solved, CF rank, and 60-day consistency
     cf_cache = db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id == user.id).first()
@@ -149,7 +211,7 @@ def evaluate_badges_for_user(
         (1000, "solved_1000"),
     ):
         if combined_solved >= threshold:
-            _award(db, user.id, slug, existing_slugs, newly_awarded, duel_id)
+            _award(db, user.id, slug, existing_slugs, newly_awarded, duel_id, room_id, link)
 
     if cf_cache:
         peak_cf = max(cf_cache.rating or 0, cf_cache.max_rating or 0)
@@ -160,7 +222,7 @@ def evaluate_badges_for_user(
             (1900, "cf_cm_plus"),
         ):
             if peak_cf >= threshold:
-                _award(db, user.id, slug, existing_slugs, newly_awarded, duel_id)
+                _award(db, user.id, slug, existing_slugs, newly_awarded, duel_id, room_id, link)
 
     active_days = set()
     if cf_cache and cf_cache.active_days_60d_json:
@@ -168,9 +230,9 @@ def evaluate_badges_for_user(
     if lc_cache and lc_cache.active_days_60d_json:
         active_days.update(json.loads(lc_cache.active_days_60d_json))
     if len(active_days) >= 7:
-        _award(db, user.id, "consistency_7", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "consistency_7", existing_slugs, newly_awarded, duel_id, room_id, link)
     if len(active_days) >= 30:
-        _award(db, user.id, "consistency_30", existing_slugs, newly_awarded, duel_id)
+        _award(db, user.id, "consistency_30", existing_slugs, newly_awarded, duel_id, room_id, link)
 
     if newly_awarded:
         db.commit()

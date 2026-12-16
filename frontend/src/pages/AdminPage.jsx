@@ -8,6 +8,7 @@ export default function AdminPage() {
   const [users, setUsers] = useState([]);
   const [reports, setReports] = useState([]);
   const [duelIdToCancel, setDuelIdToCancel] = useState("");
+  const [roomCodeToCancel, setRoomCodeToCancel] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -63,6 +64,20 @@ export default function AdminPage() {
     }
   };
 
+  const handleCancelRoom = async (e) => {
+    e.preventDefault();
+    if (!roomCodeToCancel.trim()) return;
+    setError("");
+    setMessage("");
+    try {
+      const res = await api.post(`/api/admin/rooms/${roomCodeToCancel.trim().toUpperCase()}/cancel`);
+      setMessage(res.message || "Room cancelled.");
+      setRoomCodeToCancel("");
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
       <div>
@@ -81,26 +96,47 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* Cancel duel by ID */}
-      <form onSubmit={handleCancelDuel} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">Cancel Duel by ID</label>
-          <input
-            type="number"
-            min="1"
-            value={duelIdToCancel}
-            onChange={(e) => setDuelIdToCancel(e.target.value)}
-            placeholder="Duel ID (e.g. 42)"
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
-          />
-        </div>
-        <button
-          type="submit"
-          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
-        >
-          Cancel Duel
-        </button>
-      </form>
+      {/* Cancel duel or room */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <form onSubmit={handleCancelDuel} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-300">Cancel Duel by ID</label>
+            <input
+              type="number"
+              min="1"
+              value={duelIdToCancel}
+              onChange={(e) => setDuelIdToCancel(e.target.value)}
+              placeholder="Duel ID (e.g. 42)"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
+          >
+            Cancel Duel
+          </button>
+        </form>
+        <form onSubmit={handleCancelRoom} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-300">Cancel Room by Code</label>
+            <input
+              type="text"
+              maxLength={8}
+              value={roomCodeToCancel}
+              onChange={(e) => setRoomCodeToCancel(e.target.value.toUpperCase())}
+              placeholder="Room Code (e.g. K7M2XP)"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-sm uppercase text-slate-100 focus:border-sky-400 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
+          >
+            Cancel Room
+          </button>
+        </form>
+      </div>
 
       {/* Users table */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">

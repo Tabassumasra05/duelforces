@@ -128,7 +128,8 @@ def _validate_room_settings(
 
     if platform not in ("codeforces", "leetcode", "mix"):
         raise RoomEngineError("Platform must be codeforces, leetcode, or mix.")
-    if problem_count not in (1, 3, 5):
+    allowed_counts = (1, 2, 3, 5) if (mode == "QUICK_MATCH" and platform == "mix") else (1, 3, 5)
+    if problem_count not in allowed_counts:
         raise RoomEngineError("Number of problems must be 1, 3, or 5.")
     if not isinstance(duration_minutes, int) or duration_minutes < 10 or duration_minutes > 180:
         raise RoomEngineError("Duration must be a whole number between 10 and 180 minutes.")

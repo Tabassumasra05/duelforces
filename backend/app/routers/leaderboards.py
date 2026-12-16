@@ -1,11 +1,11 @@
-"""Leaderboard endpoints: Coding Activity (CF + LC solved) and Duel Elo (min 3 rated duels)."""
+"""Leaderboard endpoints: Coding Activity (CF + LC solved) and Duel Elo (min 3 rated games, mode & platform filters)."""
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user
-from app.models import CodeforcesProfileCache, Duel, LeetCodeProfileCache, User
+from app.models import CodeforcesProfileCache, Duel, LeetCodeProfileCache, Room, User
 
 router = APIRouter(prefix="/api/leaderboards", tags=["leaderboards"])
 
@@ -83,10 +83,11 @@ def duel_leaderboard(
     institute: str = Query(default=""),
     country: str = Query(default=""),
     platform: str = Query(default="all"),
+    mode: str = Query(default="all"),  # all, quick_match, duel, battle
     viewer: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """Rank verified players by Duel Elo (minimum 3 completed rated games required)."""
+    """Rank verified players by Duel Elo (min 3 completed rated games across rooms & duels)."""
     query = db.query(User).filter(User.is_verified == True, User.is_banned == False)  # noqa: E712
     if institute.strip():
         query = query.filter(User.institute.ilike(f"%{institute.strip()}%"))
@@ -95,14 +96,14 @@ def duel_leaderboard(
     users = query.all()
     user_map = {u.id: u for u in users}
 
-    completed_duels = db.query(Duel).filter(Duel.status == "completed").all()
-
     rated_counts: dict[int, int] = {uid: 0 for uid in user_map}
-    plat_stats: dict[int, dict[str, int]] = {
+    mode_stats: dict[int, dict[str, int]] = {
         uid: {"played": 0, "wins": 0, "losses": 0, "draws": 0} for uid in user_map
     }
+    mode_norm = mode.strip().lower()
 
-    for d in completed_duels:
+    # 1. Legacy 1v1 Duels (count as mode="duel")
+    for d in db.query(Duel).filter(Duel.status == "completed").all():
         for uid in (d.challenger_id, d.opponent_id):
             if uid not in user_map:
                 continue
@@ -110,7 +111,9 @@ def duel_leaderboard(
                 rated_counts[uid] += 1
             if platform != "all" and d.platform != platform:
                 continue
-            st = plat_stats[uid]
+            if mode_norm not in ("all", "duel"):
+                continue
+            st = mode_stats[uid]
             st["played"] += 1
             if d.is_draw:
                 st["draws"] += 1
@@ -119,11 +122,34 @@ def duel_leaderboard(
             else:
                 st["losses"] += 1
 
+    # 2. Rooms (DUEL, BATTLE, QUICK_MATCH)
+    for room in db.query(Room).filter(Room.status == "FINISHED").all():
+        rank_ones = sum(1 for p in room.players if p.final_rank == 1)
+        is_top_tie = rank_ones > 1
+        r_mode = room.mode.lower()
+        for rp in room.players:
+            if rp.user_id not in user_map:
+                continue
+            if room.is_rated:
+                rated_counts[rp.user_id] += 1
+            if platform != "all" and room.platform != platform:
+                continue
+            if mode_norm != "all" and r_mode != mode_norm:
+                continue
+            st = mode_stats[rp.user_id]
+            st["played"] += 1
+            if is_top_tie and rp.final_rank == 1:
+                st["draws"] += 1
+            elif rp.final_rank == 1:
+                st["wins"] += 1
+            else:
+                st["losses"] += 1
+
     rows = []
     for u in users:
         if rated_counts.get(u.id, 0) < 3:
             continue
-        st = plat_stats[u.id]
+        st = mode_stats[u.id]
         played = st["played"]
         win_rate = round((st["wins"] / played) * 100, 1) if played else 0.0
         rows.append(

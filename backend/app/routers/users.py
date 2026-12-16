@@ -8,7 +8,17 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user, get_current_user, is_admin_user
-from app.models import CodeforcesProfileCache, Duel, DuelRatingHistory, LeetCodeProfileCache, User, UserBadge, UserReport
+from app.models import (
+    CodeforcesProfileCache,
+    Duel,
+    DuelRatingHistory,
+    LeetCodeProfileCache,
+    Room,
+    RoomPlayer,
+    User,
+    UserBadge,
+    UserReport,
+)
 from app.routers.codeforces import _serialize_cf_cache
 from app.routers.leetcode import serialize_lc_cache
 from app.schemas import (
@@ -361,6 +371,11 @@ def get_full_profile(
         "leetcode": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
         "mix": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
     }
+    by_mode = {
+        "quick_match": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
+        "duel": {"played": 0, "wins": 0, "losses": 0, "draws": 0},
+        "battle": {"played": 0, "wins": 0, "losses": 0, "draws": 0, "best_finish": None},
+    }
     h2h = {"played": 0, "viewer_wins": 0, "target_wins": 0, "draws": 0}
     history_items = []
 
@@ -374,15 +389,15 @@ def get_full_profile(
         else:
             outcome = "loss"
 
-        plat_stats = by_platform.get(d.platform)
-        if plat_stats:
-            plat_stats["played"] += 1
-            if outcome == "win":
-                plat_stats["wins"] += 1
-            elif outcome == "loss":
-                plat_stats["losses"] += 1
-            else:
-                plat_stats["draws"] += 1
+        for bucket in (by_platform.get(d.platform), by_mode["duel"]):
+            if bucket:
+                bucket["played"] += 1
+                if outcome == "win":
+                    bucket["wins"] += 1
+                elif outcome == "loss":
+                    bucket["losses"] += 1
+                else:
+                    bucket["draws"] += 1
 
         if viewer.id != target.id and other and other.id == viewer.id:
             h2h["played"] += 1
@@ -398,14 +413,82 @@ def get_full_profile(
         history_items.append(
             {
                 "duel_id": d.id,
+                "room_code": None,
+                "mode": "DUEL",
                 "platform": d.platform,
                 "opponent_username": other.username if other else "unknown",
                 "outcome": outcome,
+                "final_rank": 1 if outcome in ("win", "draw") else 2,
                 "is_rated": d.is_rated,
                 "rating_delta": (r_after - r_before) if (r_after is not None and r_before is not None) else 0,
                 "completed_at": d.completed_at,
             }
         )
+
+    # Also aggregate finished Rooms (QUICK_MATCH, DUEL, BATTLE)
+    finished_rps = (
+        db.query(RoomPlayer, Room)
+        .join(Room, Room.id == RoomPlayer.room_id)
+        .filter(RoomPlayer.user_id == target.id, Room.status == "FINISHED")
+        .order_by(Room.completed_at.desc())
+        .all()
+    )
+    for rp, room in finished_rps:
+        rank_ones = [p for p in room.players if p.final_rank == 1]
+        if len(rank_ones) > 1 and rp.final_rank == 1:
+            outcome = "draw"
+        elif rp.final_rank == 1:
+            outcome = "win"
+        else:
+            outcome = "loss"
+
+        mode_key = room.mode.lower()  # quick_match, duel, battle
+        for bucket in (by_platform.get(room.platform), by_mode.get(mode_key)):
+            if bucket is not None:
+                bucket["played"] += 1
+                if outcome == "win":
+                    bucket["wins"] += 1
+                elif outcome == "loss":
+                    bucket["losses"] += 1
+                else:
+                    bucket["draws"] += 1
+        if mode_key == "battle" and rp.final_rank is not None:
+            cur_best = by_mode["battle"]["best_finish"]
+            by_mode["battle"]["best_finish"] = rp.final_rank if cur_best is None else min(cur_best, rp.final_rank)
+
+        others = [p for p in room.players if p.user_id != target.id]
+        if room.mode in ("DUEL", "QUICK_MATCH") and viewer.id != target.id and len(others) == 1 and others[0].user_id == viewer.id:
+            h2h["played"] += 1
+            if outcome == "draw":
+                h2h["draws"] += 1
+            elif outcome == "win":
+                h2h["target_wins"] += 1
+            else:
+                h2h["viewer_wins"] += 1
+
+        opp_label = (
+            others[0].user.username
+            if room.mode in ("DUEL", "QUICK_MATCH") and len(others) == 1
+            else f"{len(room.players)}p Battle"
+        )
+        history_items.append(
+            {
+                "duel_id": None,
+                "room_code": room.code,
+                "mode": room.mode,
+                "platform": room.platform,
+                "opponent_username": opp_label,
+                "outcome": outcome,
+                "final_rank": rp.final_rank,
+                "is_rated": room.is_rated,
+                "rating_delta": (rp.rating_after - rp.rating_before)
+                if (rp.rating_after is not None and rp.rating_before is not None)
+                else 0,
+                "completed_at": room.completed_at,
+            }
+        )
+
+    history_items.sort(key=lambda item: item["completed_at"] or target.created_at, reverse=True)
 
     rating_rows = (
         db.query(DuelRatingHistory)
@@ -439,8 +522,9 @@ def get_full_profile(
             "current_streak": target.current_streak,
             "best_streak": target.best_streak,
             "by_platform": by_platform,
+            "by_mode": by_mode,
             "rating_history": [
-                {"duel_id": r.duel_id, "rating": r.rating, "delta": r.delta} for r in rating_rows
+                {"duel_id": r.duel_id or r.room_id, "rating": r.rating, "delta": r.delta} for r in rating_rows
             ],
             "history": history_items[:30],
         },

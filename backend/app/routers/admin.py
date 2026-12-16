@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_admin, is_admin_user
-from app.models import Duel, User, UserReport
+from app.models import Duel, Room, User, UserReport
 from app.schemas import AdminUserOut, ReportOut
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -111,3 +111,21 @@ def admin_cancel_duel(
     duel.cancel_reason = "Cancelled by administrator"
     db.commit()
     return {"message": f"Duel #{duel_id} has been cancelled."}
+
+
+@router.post("/rooms/{code}/cancel")
+def admin_cancel_room(
+    code: str,
+    _: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Cancel an active or waiting Room without rating changes."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Room {code} not found.")
+    if room.status in ("FINISHED", "CANCELLED"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Room is already {room.status}.")
+    room.status = "CANCELLED"
+    room.cancel_reason = "Cancelled by administrator"
+    db.commit()
+    return {"message": f"Room {room.code} has been cancelled."}
