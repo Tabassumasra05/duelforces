@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db, utcnow
 from app.dependencies import get_current_active_user
-from app.models import Duel, MockEvent, User
-from app.services import duel_engine
+from app.models import Duel, MatchmakingQueue, MockEvent, Room, User
+from app.services import duel_engine, room_engine
 
 router = APIRouter(prefix="/api/dev/mock", tags=["mock-dev"])
 
@@ -37,17 +37,54 @@ def get_mock_state(
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """List active/ready duels and recent simulated events for the dev mock page."""
+    """List active Rooms (Quick Match, Duel, Battle), legacy Duels, and Matchmaking queue."""
     _require_mock_mode()
+    rooms = (
+        db.query(Room)
+        .filter(Room.status.in_(["WAITING", "READY_CHECK", "LIVE"]))
+        .order_by(Room.id.desc())
+        .limit(20)
+        .all()
+    )
     duels = (
         db.query(Duel)
         .filter(Duel.status.in_(["ready_check", "active"]))
         .order_by(Duel.id.desc())
-        .limit(20)
+        .limit(10)
         .all()
     )
-    events = db.query(MockEvent).order_by(MockEvent.id.desc()).limit(25).all()
+    queue = db.query(MatchmakingQueue).all()
+    events = db.query(MockEvent).order_by(MockEvent.id.desc()).limit(20).all()
+
     return {
+        "rooms": [
+            {
+                "id": r.id,
+                "code": r.code,
+                "mode": r.mode,
+                "status": r.status,
+                "platform": r.platform,
+                "players": [
+                    {
+                        "username": p.user.username,
+                        "cf_handle": p.user.cf_handle,
+                        "lc_username": p.user.lc_username,
+                        "gave_up": p.gave_up,
+                    }
+                    for p in r.players
+                ],
+                "problems": [
+                    {
+                        "id": prob.id,
+                        "platform": prob.platform,
+                        "problem_key": prob.problem_key,
+                        "title": prob.title,
+                    }
+                    for prob in r.problems
+                ],
+            }
+            for r in rooms
+        ],
         "duels": [
             {
                 "id": d.id,
@@ -77,6 +114,10 @@ def get_mock_state(
             }
             for d in duels
         ],
+        "queue": [
+            {"user_id": q.user_id, "platform": q.platform, "duel_rating": q.duel_rating}
+            for q in queue
+        ],
         "recent_events": [
             {
                 "id": e.id,
@@ -99,7 +140,7 @@ def simulate_submission(
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Simulate 'player X submitted problem Y right now' and clear 10s duel throttle so UI updates fast."""
+    """Simulate 'player X submitted problem Y right now' and update active Rooms & Duels."""
     _require_mock_mode()
     if payload.platform not in ("codeforces", "leetcode"):
         raise HTTPException(status_code=400, detail="Platform must be 'codeforces' or 'leetcode'.")
@@ -114,13 +155,14 @@ def simulate_submission(
         event_ts=now_ts,
     )
     db.add(ev)
-    # Reset last_checked_at on active duels so the next DuelPage poll picks this up immediately.
     db.query(Duel).filter(Duel.status == "active").update({"last_checked_at": None})
+    db.query(Room).filter(Room.status == "LIVE").update({"last_checked_at": None})
     db.commit()
 
-    # Also evaluate active duels immediately if desired.
     for d in db.query(Duel).filter(Duel.status == "active").all():
         duel_engine.check_duel_progress(db, d, force=True)
+    for r in db.query(Room).filter(Room.status == "LIVE").all():
+        room_engine.check_room_progress(db, r, force=True)
 
     return {"message": f"Simulated {ev.verdict} for {ev.handle} on {ev.problem_key}."}
 

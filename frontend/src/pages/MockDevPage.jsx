@@ -1,10 +1,11 @@
-// Dev-only mock simulator UI (only works when backend MOCK_MODE=true).
+// Dev-only mock simulator UI for Quick Match, Duel Room, and Battle Room (requires MOCK_MODE=true).
 
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 
 export default function MockDevPage() {
-  const [state, setState] = useState({ duels: [], recent_events: [] });
+  const [state, setState] = useState({ rooms: [], duels: [], queue: [], recent_events: [] });
   const [platform, setPlatform] = useState("codeforces");
   const [handle, setHandle] = useState("");
   const [problemKey, setProblemKey] = useState("");
@@ -83,59 +84,69 @@ export default function MockDevPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
-      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
-        <h1 className="text-xl font-bold text-amber-300">DEV ONLY — Mock Submission Simulator</h1>
-        <p className="text-xs text-amber-200/80">
-          Available only when MOCK_MODE=true. Simulate Codeforces/LeetCode submissions and bio tokens locally.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
+        <div>
+          <h1 className="text-xl font-bold text-amber-300">DEV ONLY — Mock Submission Simulator</h1>
+          <p className="text-xs text-amber-200/80">
+            Test Quick Match, Duel Rooms, and Battle Rooms offline. Queue size: {state.queue.length}.
+          </p>
+        </div>
+        <button
+          onClick={loadState}
+          className="rounded-lg border border-amber-400/50 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+        >
+          Refresh State
+        </button>
       </div>
 
       {msg && <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-sm text-sky-300">{msg}</div>}
       {err && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-300">{err}</div>}
 
-      {/* One-click buttons for active duels */}
+      {/* Rooms (Quick Match, Duel Room, Battle Room) */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
-        <h2 className="text-lg font-semibold text-white">Active / Ready Check Duels ({state.duels.length})</h2>
-        {state.duels.length === 0 ? (
-          <p className="text-xs text-slate-400">No active or ready_check duels right now.</p>
+        <h2 className="text-lg font-semibold text-white">Active Rooms ({state.rooms.length})</h2>
+        {state.rooms.length === 0 ? (
+          <p className="text-xs text-slate-400">No active rooms right now. Start a Quick Match, Duel Room, or Battle Room in Arena.</p>
         ) : (
           <div className="space-y-4">
-            {state.duels.map((d) => (
-              <div key={d.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-2">
-                <div className="text-sm font-semibold text-white">
-                  Duel #{d.id} ({d.status}) • @{d.challenger.username} vs @{d.opponent?.username}
+            {state.rooms.map((r) => (
+              <div key={r.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-white">
+                    {r.mode.replace("_", " ")} • Code <span className="font-mono text-sky-400">{r.code}</span> ({r.status})
+                  </span>
+                  <Link to={`/room/${r.code}`} className="text-xs text-sky-400 hover:underline">
+                    Open Room ↗
+                  </Link>
                 </div>
-                <div className="space-y-2">
-                  {d.problems.map((p) => {
-                    const cHandle = p.platform === "codeforces" ? d.challenger.cf_handle : d.challenger.lc_username;
-                    const oHandle = p.platform === "codeforces" ? d.opponent?.cf_handle : d.opponent?.lc_username;
-                    return (
-                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-900 px-3 py-2 text-xs">
-                        <span>
+                {r.problems.length === 0 ? (
+                  <p className="text-xs text-slate-500">Waiting in lobby (start room to pick problems).</p>
+                ) : (
+                  <div className="space-y-2">
+                    {r.problems.map((p) => (
+                      <div key={p.id} className="rounded bg-slate-900 px-3 py-2 text-xs space-y-2">
+                        <div className="font-medium text-slate-200">
                           [{p.platform}] {p.title} ({p.problem_key})
-                        </span>
-                        <div className="flex gap-2">
-                          {cHandle && (
-                            <button
-                              onClick={() => quickSolve(p.platform, cHandle, p.problem_key)}
-                              className="rounded bg-sky-500 px-2.5 py-1 font-semibold text-slate-950"
-                            >
-                              Solve for @{d.challenger.username}
-                            </button>
-                          )}
-                          {oHandle && (
-                            <button
-                              onClick={() => quickSolve(p.platform, oHandle, p.problem_key)}
-                              className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950"
-                            >
-                              Solve for @{d.opponent.username}
-                            </button>
-                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {r.players.map((pl) => {
+                            const h = p.platform === "codeforces" ? pl.cf_handle : pl.lc_username;
+                            if (!h) return null;
+                            return (
+                              <button
+                                key={pl.username}
+                                onClick={() => quickSolve(p.platform, h, p.problem_key)}
+                                className="rounded bg-sky-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-sky-400"
+                              >
+                                Solve for @{pl.username}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>

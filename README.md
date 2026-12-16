@@ -1,39 +1,44 @@
 # DuelForces
 
-**1v1 coding duels for IIIT Allahabad**
+**1v1 coding duels on Codeforces & LeetCode problems**
 
-DuelForces is a campus-exclusive competitive programming platform built for IIIT Allahabad (`@iiita.ac.in`) students. Students verify their institute email, link their Codeforces and LeetCode accounts, inspect each other's coding analytics, climb campus leaderboards, and battle 1v1 on common unsolved problems.
+DuelForces is an open competitive programming battleground where coders link their Codeforces and LeetCode accounts, inspect each other's coding stats, climb global/institute/country leaderboards, and compete across **Quick Match**, **Duel Rooms**, and **Battle Rooms** on common unsolved problems.
 
 ---
 
 ## Features
 
-- **IIIT Allahabad Exclusive Auth**: `@iiita.ac.in` email enforcement, 6-digit hashed OTP verification (10m expiry, 5 max attempts, 60s resend cooldown), password reset via OTP, bcrypt password hashing, httpOnly `SameSite=Lax` JWT cookies, DB-backed rate limiting, and auto-filled branch/year from roll-number emails (e.g. `iit2025063@iiita.ac.in` -> `IT`, `2025`).
-- **Student Profiles & Verification**:
-  - **Codeforces**: Ownership verified via a 3-minute `COMPILATION_ERROR` submission challenge; displays rating, max rating, rank colors, rating graph, unique solved count, solved-by-rating buckets, top tags, and recent accepted submissions.
-  - **LeetCode**: Ownership verified via profile Summary/About bio token; displays Easy/Medium/Hard/Total solved, contest rating, and recent accepted submissions with graceful fallback (`"LeetCode data unavailable"`).
-  - **Avatars**: Custom upload (max 1 MB, JPG/PNG/WebP, resized and stored in DB), Codeforces avatar fallback, or initials.
-- **1v1 Duel Engine**:
-  - Direct challenges or **Open Challenges** in the Arena.
-  - Platforms: **Codeforces**, **LeetCode**, or **Mix** (1, 3, or 5 problems).
-  - Custom duration input (10–180 whole minutes) with quick-pick chips and live IST end-time preview.
-  - **Ready Check & Re-roll**: 3-minute ready check before the clock starts; up to 2 LeetCode re-rolls per player to handle LeetCode's partial public history.
-  - **Check-on-Request Scoring**: Serverless/sleep-friendly winner detection using platform submission timestamps (never detection time), tie-break by lower total solve time, Elo rating updates, Give Up, Spectating, and Rematch.
-- **Duel Arena & Notifications**: Filterable student discovery, open challenge board, incoming/outgoing/ongoing/completed tabs, live spectate list, and 15-second polled notification alerts.
-- **Two Separate Leaderboards**: **Coding Activity** (CF + LC combined solved) and **Duel Elo** (min 3 rated duels), both filterable by branch and academic year.
-- **Achievements & Badges**: 20 badges across duel wins, streaks, Giant Slayer, Speed Demon, Clean Sweep, Platform Master, Problem Solver milestones, Codeforces ranks, and 60-day consistency.
-- **Admin Moderation & Mock Mode**: Admin panel to ban/unban users, cancel duels, and review user reports; `MOCK_MODE=true` + `/dev/mock` simulator for offline local testing.
+- **Open Signup & Secure Auth**: Immediate account activation on signup (3–20 char username, email, optional institute & country, password + confirm), login with username or email + Remember Me (`30d` vs `1d`), one-time hashed password reset links (`30m` expiry, printed in backend logs when SMTP is unconfigured), `bcrypt` password hashing, `httpOnly` `SameSite=Lax` JWT cookies, 5/IP/hour signup anti-spam, disposable email domain blocking, and 5-attempt login lockouts.
+- **Profiles & Handle Verification**:
+  - **Codeforces**: Ownership verified via a 3-minute `COMPILATION_ERROR` challenge; shows rating, max rating, rank colors, rating graph, unique solved count, rating buckets, top tags, and recent ACs.
+  - **LeetCode**: Ownership verified via profile Summary/About bio token; shows Easy/Medium/Hard/Total solved, contest rating, and recent ACs with graceful fallback (`"LeetCode data unavailable"`).
+  - **Avatars**: Custom upload (`<= 1 MB`, JPG/PNG/WebP resized to WebP in DB), Codeforces avatar fallback, or initials.
+  - **Per-Mode Stats**: Breakdown across Quick Match, Duel Room, and Battle Room (including best Battle finish).
+- **Three Game Modes**:
+  - **⚡ Quick Match**: Ranked 1v1 matchmaking queue (`codeforces`, `leetcode`, or `mix`) with closest Duel Elo pairing, widening rating window (`±100` to `±400`, then any rating), 15s stale-poll cleanup, and anti-rematch guard.
+  - **⚔️ Duel Room**: Private or public 1v1 room with a 6-character shareable join code (`/room/{code}`), plus direct invitations from profiles/Arena.
+  - **👥 Battle Room**: 3–10 player contest with mini-ICPC live scoreboard, 1st/2nd/3rd podium standings, and optional pairwise Elo.
+- **Leaderboards & Badges**:
+  - **Coding Activity Leaderboard** (CF + LC combined solved) and **Duel Elo Leaderboard** (min 3 rated games, filterable by mode & platform), both filterable by institute & country.
+  - **24 Achievement Badges** including `First Quick Match`, `Battle Winner`, `Podium x10`, `Room Host`, `Giant Slayer`, `Speed Demon`, `Clean Sweep`, `Platform Master`, `Problem Solver`, CF Ranks, and `Consistency`.
 
 ---
 
-## Screenshots (Placeholders)
+## Game Modes Overview
 
-> Add screenshots after running locally:
-> - `docs/screenshots/landing.png` — Landing Page
-> - `docs/screenshots/arena.png` — Duel Arena & Student Discovery
-> - `docs/screenshots/duel.png` — Live 1v1 Duel Room
-> - `docs/screenshots/profile.png` — Student Profile & Rating Graphs
-> - `docs/screenshots/leaderboards.png` — Coding Activity & Duel Elo Leaderboards
+| Mode | Players | Access | Problems & Timer | Elo Rating |
+| :--- | :--- | :--- | :--- | :--- |
+| **⚡ Quick Match** | 2 | Matchmaking Queue | 1 problem (Mix: 1 CF + 1 LC), 30 min | Always Rated |
+| **⚔️ Duel Room** | 2 | 6-char code / link / invite | 1, 3, or 5 problems; 10–180 min | Host chooses Rated / Unrated |
+| **👥 Battle Room** | 3–10 | 6-char code / link / Open Rooms | 1, 3, or 5 problems; 10–180 min | Optional Pairwise Elo |
+
+---
+
+## How Room Codes & Matchmaking Work
+
+1. **6-Character Room Codes**: Generated from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (avoiding confusing `0/O` and `1/I`). Joining via the navbar or Arena is case-insensitive, or players can open `/room/{CODE}` directly. Rooms expire after 30 minutes if not started, and each user can be in only one active room or match at a time.
+2. **Multi-Player Problem Selection**: When the host clicks **Start**, the backend fetches submission histories for **all** joined players and excludes any problem solved or attempted by any player (partial recent-AC check on LeetCode, handled by the 3-minute **Ready Check + up to 2 LeetCode re-rolls per player**).
+3. **Quick Match Matchmaking**: Frontend polls `POST /api/matchmaking/poll` every 3 seconds. Inactive users (>15s without polling) are removed. Rating window starts at `±100` and widens by `50` every 15 seconds up to `±400`, then opens to any rating. Repeated pairings between the same two players are blocked after 3 consecutive matches within 1 hour.
 
 ---
 
@@ -43,28 +48,14 @@ DuelForces is a campus-exclusive competitive programming platform built for IIIT
 flowchart LR
     Browser["React + Vite + Tailwind UI"] -->|"/api/* (httpOnly Cookie)"| Proxy["Vite Dev Proxy / CORS"]
     Proxy --> API["FastAPI Backend"]
-    API --> Auth["Auth & OTP / Rate Limiter"]
-    API --> Engine["Duel Engine (Check-on-Request)"]
+    API --> Auth["Auth & Reset Links / Anti-Spam"]
+    API --> Rooms["Room Engine (DUEL / BATTLE)"]
+    API --> Queue["Quick Match Queue"]
     API --> DB[("SQLite / PostgreSQL")]
-    Engine -->|"2s Rate Limiter"| CF["Codeforces Official API"]
-    Engine -->|"1s Rate Limiter"| LC["LeetCode GraphQL API"]
-    Engine -->|"When MOCK_MODE=true"| Mock["Mock Provider & /dev/mock"]
+    Rooms -->|"2s Rate Limiter"| CF["Codeforces Official API"]
+    Rooms -->|"1s Rate Limiter"| LC["LeetCode GraphQL API"]
+    Rooms -->|"When MOCK_MODE=true"| Mock["Mock Provider & /dev/mock"]
 ```
-
----
-
-## How Duels, Selection, and Scoring Work
-
-1. **Challenge Creation**: A student sends a direct invite or posts an Open Challenge (max 1 active duel, max 5 pending outgoing invites, invites expire in 10 minutes).
-2. **Problem Selection (on Accept)**:
-   - **Codeforces**: Fetches full `user.status` history for both players, excludes every problem either player solved OR attempted, and selects randomly matching rating range, include/exclude tags, and optional contest-year freshness.
-   - **LeetCode**: Excludes paid-only problems and recent accepted submissions of both players.
-3. **Ready Check**: Both players inspect the chosen problems for up to 3 minutes. Players may re-roll LeetCode problems up to 2 times each. The duel timer starts only when both click **I'm Ready**.
-4. **Winner Detection ("Check on Request")**:
-   - Whenever the duel page is opened or polled (every 10s), the backend checks platform submissions at most once per 10 seconds per duel.
-   - Only each player's **first** `OK` submission between `start_time` and `end_time` counts, scored using the **platform's submission timestamp**.
-   - **Winner**: More problems solved -> tie-break by lower total solve time -> draw if still tied.
-   - **Elo**: Starts at `1200`, `K=32` for first 10 duels then `K=24` (`draw = 0.5`). Unrated duels record history without modifying Elo.
 
 ---
 
@@ -94,9 +85,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api/*` to `http://127.0.0.1:8000` so `httpOnly` cookies work seamlessly.
+Open `http://localhost:5173`. Vite proxies `/api/*` to `http://127.0.0.1:8000` so `httpOnly` cookies work locally.
 
-### 3. Mock Mode & Demo Data (Optional, Offline Testing)
+### 3. Mock Mode & Demo Data (Offline Testing)
 
 In `backend\.env`, set `MOCK_MODE=true`, then run the seed script once:
 
@@ -105,8 +96,7 @@ cd backend
 .\.venv\Scripts\python.exe scripts\seed_dev.py
 ```
 
-Demo accounts (password `Password1`): `iit2025063@iiita.ac.in`, `iit2025012@iiita.ac.in`, `admin@iiita.ac.in`, etc.
-When `MOCK_MODE=true`, open `/dev/mock` in the browser to simulate solves and bio tokens with one click!
+When `MOCK_MODE=true`, open `/dev/mock` in the browser to simulate solves across Quick Match, Duel Rooms, and Battle Rooms with one click.
 
 ### 4. Running Automated Tests
 
