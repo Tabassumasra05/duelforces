@@ -151,6 +151,25 @@ def fetch_user_status(handle: str, count: int = 10000) -> list[dict]:
     return _cf_get("user.status", {"handle": handle, "from": 1, "count": count})
 
 
+def fetch_all_user_status(handle: str, page_size: int = 10000) -> list[dict]:
+    """Fetch complete user.status history, paginating beyond 10,000 submissions when needed."""
+    first_batch = fetch_user_status(handle, count=page_size)
+    if settings.mock_mode or not first_batch or len(first_batch) < page_size:
+        return first_batch
+
+    all_subs = list(first_batch)
+    start = 1 + len(first_batch)
+    while True:
+        batch = _cf_get("user.status", {"handle": handle, "from": start, "count": page_size})
+        if not batch:
+            break
+        all_subs.extend(batch)
+        if len(batch) < page_size:
+            break
+        start += len(batch)
+    return all_subs
+
+
 def fetch_recent_status(count: int = 1000) -> list[dict]:
     """Fetch recent global submissions via Codeforces problemset.recentStatus."""
     if settings.mock_mode:
@@ -251,18 +270,51 @@ def _normalize_cf_avatar(info: dict) -> str | None:
     return url
 
 
+def _cf_problem_unique_key(prob: dict) -> tuple | None:
+    """Identify a Codeforces problem uniquely by (contestId, index), matching CF profile counts.
+
+    Includes Gym/mashup problems (contestId >= 100000) and non-contest sources like acmsguru.
+    """
+    cid = prob.get("contestId")
+    idx = prob.get("index")
+    if cid is not None and idx:
+        return (int(cid), str(idx))
+    ps_name = prob.get("problemsetName")
+    if ps_name and idx:
+        return (str(ps_name), str(idx))
+    name = prob.get("name")
+    if idx and name:
+        return ("named", str(name), str(idx))
+    return None
+
+
+def _cf_problem_url(prob: dict) -> str:
+    """Build the appropriate Codeforces URL for main problemset, Gym/mashup, or acmsguru."""
+    cid = prob.get("contestId")
+    idx = prob.get("index") or ""
+    ps_name = prob.get("problemsetName")
+    if cid is not None:
+        cid_int = int(cid)
+        if cid_int >= 100000:
+            return f"https://codeforces.com/gym/{cid_int}/problem/{idx}"
+        return f"https://codeforces.com/problemset/problem/{cid_int}/{idx}"
+    if ps_name == "acmsguru":
+        return f"https://codeforces.com/problemsets/acmsguru/problem/99999/{idx}"
+    return "https://codeforces.com/problemset"
+
+
 def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | None:
-    """Fetch latest Codeforces info, rating history, and submission stats into DB cache."""
+    """Fetch latest Codeforces info, rating history, and all-time unique solved stats into DB cache."""
     if not user.cf_handle:
         return None
 
     handle = user.cf_handle
     info = fetch_user_info(handle)
     rating_history = fetch_user_rating(handle)
-    submissions = fetch_user_status(handle)
+    submissions = fetch_all_user_status(handle)
 
-    # Deduplicate accepted problems by (contestId, index) so multiple ACs don't inflate counts.
-    solved_problems: dict[tuple[int, str], dict] = {}
+    # Deduplicate ALL accepted problems across problemset, Gym/mashups, and acmsguru by (contestId, index).
+    solved_problems: dict[tuple, dict] = {}
     recent_accepted: list[dict] = []
     active_days_60d: set[str] = set()
     cutoff_60d_ts = int((utcnow() - timedelta(days=60)).timestamp())
@@ -271,11 +323,12 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
         if sub.get("verdict") != "OK":
             continue
         prob = sub.get("problem") or {}
-        cid = prob.get("contestId")
-        idx = prob.get("index")
-        if not cid or not idx:
+        key = _cf_problem_unique_key(prob)
+        if key is None:
             continue
 
+        cid = prob.get("contestId")
+        idx = prob.get("index")
         ts = int(sub.get("creationTimeSeconds") or 0)
         if ts >= cutoff_60d_ts:
             day_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -285,15 +338,15 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
             recent_accepted.append(
                 {
                     "contestId": cid,
+                    "problemsetName": prob.get("problemsetName"),
                     "index": idx,
                     "name": prob.get("name", ""),
                     "rating": prob.get("rating"),
                     "creationTimeSeconds": ts,
-                    "url": f"https://codeforces.com/problemset/problem/{cid}/{idx}",
+                    "url": _cf_problem_url(prob),
                 }
             )
 
-        key = (cid, idx)
         if key not in solved_problems:
             solved_problems[key] = prob
 
@@ -373,7 +426,7 @@ def get_cf_profile_with_auto_refresh(db: Session, user: User) -> tuple[Codeforce
 
 def get_cf_solved_and_attempted(handle: str) -> tuple[set[tuple[int, str]], set[tuple[int, str]]]:
     """Return (solved_keys, attempted_keys) from full CF submission history for duel problem selection."""
-    submissions = fetch_user_status(handle)
+    submissions = fetch_all_user_status(handle)
     solved: set[tuple[int, str]] = set()
     attempted: set[tuple[int, str]] = set()
     for sub in submissions:

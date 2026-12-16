@@ -643,8 +643,7 @@ export default function ProfilePage() {
                             rel="noreferrer"
                             className="truncate text-sky-400 hover:underline"
                           >
-                            {p.contestId}
-                            {p.index}. {p.name}
+                            {p.contestId ? `${p.contestId}${p.index}` : `${p.problemsetName || "CF"} #${p.index}`}. {p.name}
                           </a>
                           <span className="shrink-0 text-slate-400">{p.rating || "—"}</span>
                         </li>

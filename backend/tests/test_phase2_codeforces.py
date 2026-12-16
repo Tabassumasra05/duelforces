@@ -140,3 +140,70 @@ def test_cf_verification_and_caching_and_search(client, monkeypatch, db_session)
     db_session.commit()
     exp = client.post("/api/codeforces/verify/check")
     assert exp.status_code == 400
+
+
+def test_unique_solved_counts_gym_mashup_acmsguru_and_pagination_and_recalculates(client, db_session, monkeypatch):
+    from app.models import User, UserBadge
+
+    _signup_login(client, "alltime@example.com", "alltime_cf")
+    u = db_session.query(User).filter(User.username == "alltime_cf").first()
+    u.cf_handle = "AllTimeCoder"
+    # Simulate an old cached profile before this update (e.g. stale lower count).
+    db_session.add(
+        CodeforcesProfileCache(
+            user_id=u.id,
+            handle="AllTimeCoder",
+            unique_solved_count=1,
+            fetched_at=utcnow() - timedelta(minutes=10),
+        )
+    )
+    db_session.commit()
+
+    monkeypatch.setattr(codeforces_service, "fetch_user_info", lambda h: {"handle": "AllTimeCoder", "rating": 1450, "maxRating": 1500, "rank": "specialist", "maxRank": "specialist"})
+    monkeypatch.setattr(codeforces_service, "fetch_user_rating", lambda h: [])
+
+    now_ts = int(utcnow().replace(tzinfo=timezone.utc).timestamp())
+    submissions = [
+        # Main problemset (4A solved twice -> counts as 1)
+        {"problem": {"contestId": 4, "index": "A", "name": "Watermelon", "rating": 800, "tags": ["math"]}, "verdict": "OK", "creationTimeSeconds": now_ts - 500},
+        {"problem": {"contestId": 4, "index": "A", "name": "Watermelon", "rating": 800, "tags": ["math"]}, "verdict": "OK", "creationTimeSeconds": now_ts - 400},
+        # Gym problem (contestId >= 100000) -> counts as +1
+        {"problem": {"contestId": 104123, "index": "C", "name": "Gym Geometry"}, "verdict": "OK", "creationTimeSeconds": now_ts - 300},
+        # Mashup problem (contestId >= 100000) -> counts as +1
+        {"problem": {"contestId": 550000, "index": "B", "name": "Mashup Task"}, "verdict": "OK", "creationTimeSeconds": now_ts - 200},
+        # acmsguru problem (no contestId, problemsetName == "acmsguru") -> counts as +1
+        {"problem": {"problemsetName": "acmsguru", "index": "100", "name": "A+B"}, "verdict": "OK", "creationTimeSeconds": now_ts - 100},
+        # Non-OK submission -> must NOT count
+        {"problem": {"contestId": 71, "index": "A", "name": "Way Too Long Words", "rating": 800}, "verdict": "WRONG_ANSWER", "creationTimeSeconds": now_ts - 50},
+    ]
+    # Add 96 more distinct main problems so total == 100 -> unlocks solved_100 badge cleanly!
+    for i in range(96):
+        submissions.append(
+            {"problem": {"contestId": 1500 + i, "index": "A", "name": f"Prob{i}", "rating": 1200, "tags": ["greedy"]}, "verdict": "OK", "creationTimeSeconds": now_ts - 1000 - i}
+        )
+
+    monkeypatch.setattr(codeforces_service, "fetch_user_status", lambda h, count=10000: submissions)
+
+    # Refresh recalculates existing user's count from all accepted sources.
+    ref = client.post("/api/codeforces/refresh/alltime_cf")
+    assert ref.status_code == 200, ref.text
+    cf_data = ref.json()["codeforces"]
+    assert cf_data["unique_solved_count"] == 100
+    assert any("/gym/104123/problem/C" in item["url"] for item in cf_data["recent_accepted"])
+    assert any("/problemsets/acmsguru/problem/99999/100" in item["url"] for item in cf_data["recent_accepted"])
+
+    # Coding Activity leaderboard uses new unique_solved_count (100), and Problem Solver 100 badge is awarded.
+    lb = client.get("/api/leaderboards/coding").json()
+    row = next(r for r in lb if r["username"] == "alltime_cf")
+    assert row["cf_solved"] == 100
+    assert row["combined_solved"] == 100
+    assert db_session.query(UserBadge).filter(UserBadge.user_id == u.id, UserBadge.slug == "solved_100").count() == 1
+
+    # Verify pagination helper fetches multiple pages when page 1 == page_size.
+    page_calls = []
+    monkeypatch.setattr(codeforces_service, "fetch_user_status", lambda h, count=10000: (page_calls.append(("p1", count)) or [{"problem": {"contestId": 1, "index": "A"}}]))
+    monkeypatch.setattr(codeforces_service, "_cf_get", lambda ep, params: (page_calls.append(("p2", params["from"])) or []))
+    monkeypatch.setattr("app.config.settings.mock_mode", False)
+    res_all = codeforces_service.fetch_all_user_status("AllTimeCoder", page_size=1)
+    assert len(res_all) == 1
+    assert page_calls == [("p1", 1), ("p2", 2)]

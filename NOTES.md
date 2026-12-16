@@ -105,6 +105,8 @@ For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a min
 ## 5. Why Coding Activity & Duel Leaderboards Are Separate
 
 - **Coding Activity Leaderboard** measures total long-term practice volume (`CF unique solved + LC total solved`).
+  - **Codeforces Unique Solved Counting**: `sync_cf_profile_cache` (`codeforces_service.py`) paginates through `user.status` and deduplicates all accepted (`OK`) submissions by `(contestId, index)` — including regular rounds, Gym/mashup problems (`contestId >= 100000`), and non-contest sources like `acmsguru` (`(problemsetName, index)`) — so it matches Codeforces's *"problems solved for all time"* count and powers the Coding Activity leaderboard and Problem Solver badges.
+  - Meanwhile, duel problem selection still picks strictly from the main cached `problemset.problems` pool while excluding anything either player solved or attempted.
 - **Duel Elo Leaderboard** measures head-to-head speed and accuracy under time pressure (`min 3 rated games`), filterable by mode (`All` / `Quick Match` / `Duel Room` / `Battle Room`) and platform.
 
 ---
