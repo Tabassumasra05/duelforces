@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
+import MatchOverModal from "../components/MatchOverModal";
 import RoomForm from "../components/RoomForm";
 import { useAuth } from "../context/AuthContext";
 import { formatIST, parseUtcDate } from "../utils/time";
@@ -32,6 +33,9 @@ export default function RoomPage() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [refreshingPlayer, setRefreshingPlayer] = useState(null);
   const [playerCooldowns, setPlayerCooldowns] = useState({});
+  const [showResultModal, setShowResultModal] = useState(false);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  const [rematchErr, setRematchErr] = useState("");
   const roomStateRef = useRef(null);
   roomStateRef.current = room;
 
@@ -112,7 +116,7 @@ export default function RoomPage() {
     loadRoom(false);
   }, [loadRoom]);
 
-  // Poll every 5s in WAITING / READY_CHECK / FINALIZING, and every 10s when LIVE.
+  // Poll every 5 seconds while match is active/pending so all players see results promptly.
   useEffect(() => {
     if (!room) return;
     if (
@@ -123,8 +127,7 @@ export default function RoomPage() {
     ) {
       return;
     }
-    const ms = room.status === "LIVE" ? 10000 : 5000;
-    const t = setInterval(() => loadRoom(true), ms);
+    const t = setInterval(() => loadRoom(true), 5000);
     return () => clearInterval(t);
   }, [room?.status, loadRoom]);
 
@@ -142,6 +145,18 @@ export default function RoomPage() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [user, refreshPlayer]);
+
+  // Show the Match Over popup once per player per game when FINISHED.
+  useEffect(() => {
+    if (!room || room.status !== "FINISHED" || !user?.id) return;
+    const isMine = room.players?.some((p) => p.user.id === user.id);
+    if (!isMine) return;
+    const seenKey = `df_seen_result_${user.id}_room_${room.code}`;
+    if (!localStorage.getItem(seenKey)) {
+      localStorage.setItem(seenKey, "1");
+      setShowResultModal(true);
+    }
+  }, [room?.status, room?.code, room?.players, user?.id]);
 
   // Local 1-second timer tick.
   useEffect(() => {
@@ -215,9 +230,70 @@ export default function RoomPage() {
 
   const shareUrl = `${window.location.origin}/room/${room.code}`;
   const podium = room.status === "FINISHED" ? room.players.slice(0, 3) : [];
+  const rankOnes = room.status === "FINISHED" ? room.players.filter((p) => p.final_rank === 1) : [];
+  const isDraw = room.status === "FINISHED" && rankOnes.length > 1;
+  const soloWinner = room.status === "FINISHED" && rankOnes.length === 1 ? rankOnes[0] : null;
+  const matchOverLabel =
+    room.status === "FINISHED"
+      ? isDraw
+        ? "Match Over • Draw"
+        : soloWinner
+        ? `Match Over • @${soloWinner.user.username} won`
+        : "Match Over"
+      : room.status;
+
+  const myLiveIndex = myPlayer ? room.players.findIndex((p) => p.user.id === myPlayer.user.id) : -1;
+  const myLiveRank = myLiveIndex >= 0 ? myLiveIndex + 1 : null;
+  const isOneVOne = room.mode === "DUEL" || room.mode === "QUICK_MATCH";
+  const opponentPlayer = isOneVOne && myPlayer ? room.players.find((p) => p.user.id !== myPlayer.user.id) : null;
+  const myEarnedBadges = (room.new_badges || []).filter((b) => b.user_id === user?.id);
+
+  const handleRoomRematch = async () => {
+    setRematchErr("");
+    setRematchBusy(true);
+    try {
+      const nextRoom = await api.post(`/api/rooms/${room.code}/rematch`);
+      setShowResultModal(false);
+      navigate(`/room/${nextRoom.code}`);
+    } catch (err) {
+      setRematchErr(err.message || "Could not send rematch.");
+    } finally {
+      setRematchBusy(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
+      <MatchOverModal
+        open={showResultModal && room.status === "FINISHED" && Boolean(myPlayer)}
+        mode={room.mode}
+        isDraw={isDraw}
+        isWinner={Boolean(myPlayer && myPlayer.final_rank === 1 && !isDraw)}
+        myRank={myPlayer?.final_rank ?? null}
+        totalPlayers={room.players.length}
+        opponentName={opponentPlayer?.user?.username ?? null}
+        solvedCount={myPlayer?.total_solved ?? 0}
+        problemCount={room.problem_count}
+        solveSeconds={myPlayer?.total_solve_seconds ?? 0}
+        ratingBefore={myPlayer?.rating_before ?? null}
+        ratingAfter={myPlayer?.rating_after ?? null}
+        isRated={room.is_rated}
+        newBadges={myEarnedBadges}
+        podium={podium.map((p) => ({
+          username: p.user.username,
+          rank: p.final_rank ?? 1,
+          solved: p.total_solved,
+          solveSeconds: p.total_solve_seconds,
+        }))}
+        onRematch={isOneVOne ? handleRoomRematch : null}
+        rematchBusy={rematchBusy}
+        rematchError={rematchErr}
+        onNewGame={() => {
+          setShowResultModal(false);
+          navigate("/arena");
+        }}
+        onViewScoreboard={() => setShowResultModal(false)}
+      />
       {actionErr && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
           {actionErr}{" "}
@@ -285,7 +361,7 @@ export default function RoomPage() {
               ? `Ready Check: ${formatMmSs(secondsLeft)}`
               : room.status === "WAITING"
               ? `Lobby (${room.players.length}/${room.max_players}) • ${formatMmSs(secondsLeft)}`
-              : room.status}
+              : matchOverLabel}
           </div>
         </div>
       </div>
@@ -457,6 +533,29 @@ export default function RoomPage() {
         </div>
       )}
 
+      {/* BATTLE ROOM FINISHED-PLAYER BANNER */}
+      {room.status === "LIVE" && room.mode === "BATTLE" && myPlayer && !myPlayer.gave_up && myPlayer.total_solved >= room.problem_count && (
+        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-200">
+          <p className="font-semibold text-emerald-300">
+            You finished! Waiting for others...
+          </p>
+          <p className="mt-0.5 text-xs text-slate-300">
+            Current rank: #{myLiveRank} of {room.players.length} • Solve time: {formatMmSs(myPlayer.total_solve_seconds)}
+          </p>
+        </div>
+      )}
+
+      {/* SPECTATOR RESULT BANNER */}
+      {room.status === "FINISHED" && !myPlayer && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-center text-sm font-semibold text-sky-200">
+          {isDraw
+            ? "The duel ended in a draw!"
+            : soloWinner
+            ? `@${soloWinner.user.username} won the ${room.mode === "BATTLE" ? "battle" : "duel"}!`
+            : "Match over!"}
+        </div>
+      )}
+
       {/* FINALIZING RESULTS QUEUE STATE */}
       {room.status === "FINALIZING" && (
         <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
@@ -508,8 +607,8 @@ export default function RoomPage() {
           {(room.new_badges || []).length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-sky-400">New Badges Earned:</span>
-              {room.new_badges.map((b, i) => (
-                <span key={i} className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs text-sky-300">
+              {Array.from(new Map(room.new_badges.map((b) => [b.slug, b])).values()).map((b) => (
+                <span key={b.slug} className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs text-sky-300">
                   {b.name}
                 </span>
               ))}

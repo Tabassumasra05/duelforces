@@ -879,8 +879,57 @@ def finalize_room(db: Session, room: Room) -> None:
         badges_service.evaluate_badges_for_user(db, rp.user, triggering_room=room)
 
 
+def _should_end_room(room: Room, active_players: list[RoomPlayer], now) -> bool:
+    """1v1 (DUEL/QUICK_MATCH) ends immediately when any player solves all problems; BATTLE waits for all."""
+    if room.end_time and now >= room.end_time:
+        return True
+    if len(active_players) <= 1:
+        return True
+    if room.mode in ("DUEL", "QUICK_MATCH"):
+        return any(p.total_solved >= room.problem_count for p in active_players)
+    return bool(active_players) and all(p.total_solved >= room.problem_count for p in active_players)
+
+
+def create_room_rematch(db: Session, old_room: Room, requester: User) -> Room:
+    """Send a Duel Room rematch invitation to the previous 1v1 opponent with identical settings."""
+    if old_room.status != "FINISHED":
+        raise RoomEngineError("Rematch is only available after the match is over.")
+    if old_room.mode not in ("DUEL", "QUICK_MATCH") or len(old_room.players) != 2:
+        raise RoomEngineError("Rematch is only supported for 1v1 matches.")
+
+    in_match = any(p.user_id == requester.id for p in old_room.players)
+    if not in_match:
+        raise RoomEngineError("Only match participants can request a rematch.")
+
+    other_rp = next((p for p in old_room.players if p.user_id != requester.id), None)
+    if not other_rp or not other_rp.user:
+        raise RoomEngineError("Original opponent not found.")
+
+    return create_room(
+        db,
+        requester,
+        mode="DUEL",
+        max_players=2,
+        is_public=False,
+        platform=old_room.platform,
+        problem_count=old_room.problem_count,
+        cf_count=old_room.cf_count,
+        lc_count=old_room.lc_count,
+        cf_min_rating=old_room.cf_min_rating,
+        cf_max_rating=old_room.cf_max_rating,
+        cf_increasing_difficulty=old_room.cf_increasing_difficulty,
+        cf_min_year=old_room.cf_min_year,
+        lc_difficulties=json.loads(old_room.lc_difficulties_json or "[]"),
+        include_tags=json.loads(old_room.include_tags_json or "[]"),
+        exclude_tags=json.loads(old_room.exclude_tags_json or "[]"),
+        duration_minutes=old_room.duration_minutes,
+        is_rated=old_room.is_rated,
+        invited_username=other_rp.user.username,
+    )
+
+
 def give_up_room(db: Session, room: Room, user: User) -> Room:
-    """Forfeit from a LIVE room; ends immediately if <= 1 active player remains."""
+    """Forfeit from a LIVE room; ends immediately if <= 1 active player remains or all active players finished."""
     if room.status != "LIVE":
         raise RoomEngineError("You can only give up during a live game.")
     rp = next((p for p in room.players if p.user_id == user.id), None)
@@ -893,7 +942,7 @@ def give_up_room(db: Session, room: Room, user: User) -> Room:
     db.commit()
 
     active_players = [p for p in room.players if not p.gave_up]
-    if len(active_players) <= 1:
+    if _should_end_room(room, active_players, utcnow()):
         finalize_room(db, room)
     else:
         db.refresh(room)
@@ -1099,8 +1148,7 @@ def refresh_single_player(db: Session, room: Room, username: str) -> tuple[Room,
         fetch_err = "LeetCode temporarily unavailable"
 
     active_players = [p for p in room.players if not p.gave_up]
-    all_active_done = bool(active_players) and all(p.total_solved == room.problem_count for p in active_players)
-    if room.status == "LIVE" and (all_active_done or now >= room.end_time or len(active_players) <= 1):
+    if room.status == "LIVE" and _should_end_room(room, active_players, now):
         _enter_finalizing(db, room)
         err2 = _process_finalizing_room_queue(db, room)
         if err2:
@@ -1190,8 +1238,7 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
         return fetch_error
 
     active_players = [p for p in room.players if not p.gave_up]
-    all_active_done = bool(active_players) and all(p.total_solved == room.problem_count for p in active_players)
-    if all_active_done or now >= room.end_time or len(active_players) <= 1:
+    if _should_end_room(room, active_players, now):
         _enter_finalizing(db, room)
         final_err = _process_finalizing_room_queue(db, room)
         return final_err or fetch_error

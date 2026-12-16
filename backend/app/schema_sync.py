@@ -112,6 +112,26 @@ def ensure_schema_synced(target_engine: Engine) -> dict:
                 indexes_added.append(idx.name)
                 logger.info("Created missing index: %s on %s", idx.name, table.name)
 
+        # Clean up any legacy duplicate badge rows (keeping earliest id per user+slug)
+        # and ensure a unique index enforces one badge per user per slug going forward.
+        res = conn.execute(
+            text(
+                "DELETE FROM user_badges WHERE id NOT IN ("
+                "SELECT MIN(id) FROM user_badges GROUP BY user_id, slug)"
+            )
+        )
+        if res is not None and getattr(res, "rowcount", 0) and res.rowcount > 0:
+            logger.info("Removed %d duplicate user_badges rows", res.rowcount)
+
+        existing_badge_indexes = {ix["name"] for ix in inspector.get_indexes("user_badges") if ix.get("name")}
+        if "uq_user_badge_idx" not in existing_badge_indexes:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_badge_idx "
+                    "ON user_badges (user_id, slug)"
+                )
+            )
+
     return {
         "tables_created": tables_created,
         "columns_added": columns_added,

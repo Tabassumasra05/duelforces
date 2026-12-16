@@ -71,11 +71,13 @@ This document explains how every part of DuelForces works, why key design decisi
    - On Start, backend excludes problems solved or attempted by **any** player in the room.
    - Players have **3 minutes** to review problems, use up to 2 LeetCode re-rolls each (which reset all Ready flags), and click **I'm Ready**.
    - If the 3-minute timer expires, unready players are removed; if enough ready players remain (`>= 2` for Duel/Quick Match, `>= 3` for Battle), the game transitions to `LIVE`; otherwise it is `CANCELLED`.
-3. **`LIVE` -> `FINALIZING` -> `FINISHED`**:
-   - Lobby and Ready Check poll every **5 seconds**; Live rooms/duels poll every **10 seconds** passing `?version=...&known_status=...` so unchanged polls return a tiny `{"unchanged": true}` response and live score changes return only a compact delta.
+3. **`LIVE` -> `FINALIZING` -> `FINISHED` ("Match Over")**:
+   - Lobby, Ready Check, Live, and Finalizing poll every **5 seconds** passing `?version=...&known_status=...` so unchanged polls return `{"unchanged": true}` and all players see match completion within seconds.
    - Codeforces submission checks use the **shared global `problemset.recentStatus` poller** (1 call per 10 seconds across all live matches) plus a `🔄` per-player quick check (also auto-triggered on tab return, capped at once per 20 seconds per player) and a 30-second fallback only when `recentStatus` may have missed submissions.
    - Only each player's first `OK` submission with platform timestamp inside `[start_time, end_time]` counts, so slower checks never change outcomes.
-   - When time ends or all active players solve everything, matches enter **`FINALIZING`** ("Finalizing results..." in UI) to run one final `user.status` verification per player (batched FIFO if many games end simultaneously) before assigning `final_rank`, Elo changes, and badges in **`FINISHED`**.
+   - **1v1 (`DUEL` / `QUICK_MATCH`)**: ends **immediately** as soon as any player solves all problems (or when time runs out: most solved wins, then lower total solve time, else Draw). Supports **Rematch** (`POST /api/rooms/{code}/rematch`) with identical settings.
+   - **Battle Room (`BATTLE`)**: keeps running after a player solves all problems (`"You finished! Waiting for others..."` shown with live rank) until every non-gave-up player finishes, `<= 1` active player remains, or time expires.
+   - Matches enter **`FINALIZING`** ("Finalizing results...") to run one final `user.status` verification per player before assigning `final_rank`, Elo changes, and deduplicated badges in **`FINISHED`**. Participants see a one-time full-screen **Match Over** popup (remembered in `localStorage`); spectators see a winner banner.
    - Players are ranked by `(gave_up asc, total_solved desc, total_solve_seconds asc)` with ties sharing the same `final_rank`.
 
 ---
@@ -131,7 +133,8 @@ For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a min
   1. Creates any missing tables (such as `global_sync_state`) via `create_all`.
   2. Adds any missing columns with safe default values (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on PostgreSQL; checked `ALTER TABLE ... ADD COLUMN` on SQLite) so existing rows and `NOT NULL` constraints never fail.
   3. Creates any missing indexes with `CREATE INDEX IF NOT EXISTS`.
-  4. Logs every created table, column, and index (`[duelforces.schema] INFO: ...`) and **never drops or deletes existing data**.
+  4. Deduplicates any legacy duplicate `user_badges` rows (keeping earliest `id` per `(user_id, slug)`) and ensures unique index `uq_user_badge_idx`, so badges like `"First Duel"` can never appear twice.
+  5. Logs every change (`[duelforces.schema] INFO: ...`) and **never drops or deletes existing user data**.
 
 ---
 

@@ -805,6 +805,13 @@ def _process_finalizing_duel_queue(db: Session, duel: Duel) -> str | None:
     return None
 
 
+def _should_end_duel(c_solved: int, o_solved: int, total: int, end_time, now) -> bool:
+    """In 1v1 duels, first player to solve all problems wins immediately (or when time expires)."""
+    if end_time and now >= end_time:
+        return True
+    return total > 0 and (c_solved >= total or o_solved >= total)
+
+
 def refresh_duel_player(db: Session, duel: Duel, username: str) -> tuple[Duel, str | None]:
     """Quick single-player refresh (user.status count=20), limited to once per 20s per player."""
     expire_stale_duels(db)
@@ -845,7 +852,7 @@ def refresh_duel_player(db: Session, duel: Duel, username: str) -> tuple[Duel, s
     c_solved = sum(1 for p in duel.problems if p.challenger_status == "solved")
     o_solved = sum(1 for p in duel.problems if p.opponent_status == "solved")
     total = len(duel.problems)
-    if duel.status == "active" and ((c_solved == total and o_solved == total) or now >= duel.end_time):
+    if duel.status == "active" and _should_end_duel(c_solved, o_solved, total, duel.end_time, now):
         _enter_duel_finalizing(db, duel)
         err2 = _process_finalizing_duel_queue(db, duel)
         if err2:
@@ -932,7 +939,7 @@ def check_duel_progress(db: Session, duel: Duel, force: bool = False) -> str | N
     o_solved = sum(1 for p in duel.problems if p.opponent_status == "solved")
     total = len(duel.problems)
 
-    if (c_solved == total and o_solved == total) or now >= duel.end_time:
+    if _should_end_duel(c_solved, o_solved, total, duel.end_time, now):
         _enter_duel_finalizing(db, duel)
         final_err = _process_finalizing_duel_queue(db, duel)
         return final_err or fetch_error

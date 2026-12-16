@@ -8,3 +8,22 @@
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
+
+/* Lightweight CSS-only confetti animation for the Match Over victory popup */
+@keyframes df-confetti-fall {
+  0% {
+    transform: translateY(-16px) rotate(0deg);
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(340px) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+.df-confetti-piece {
+  animation: df-confetti-fall 2.6s ease-out forwards;
+}

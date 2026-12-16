@@ -501,9 +501,24 @@ def get_full_profile(
     badge_rows = (
         db.query(UserBadge)
         .filter(UserBadge.user_id == target.id)
-        .order_by(UserBadge.earned_at.desc())
+        .order_by(UserBadge.earned_at.asc(), UserBadge.id.asc())
         .all()
     )
+    seen_badge_slugs: set[str] = set()
+    unique_badges = []
+    for b in badge_rows:
+        if b.slug in seen_badge_slugs:
+            continue
+        seen_badge_slugs.add(b.slug)
+        unique_badges.append(
+            {
+                "slug": b.slug,
+                "name": b.name,
+                "description": b.description,
+                "earned_at": b.earned_at,
+            }
+        )
+    unique_badges.reverse()
 
     return {
         "user": to_public_user_out(target, cf_avatar_url=cf_cache.avatar_url if cf_cache else None),
@@ -529,15 +544,7 @@ def get_full_profile(
             "history": history_items[:30],
         },
         "head_to_head": h2h,
-        "badges": [
-            {
-                "slug": b.slug,
-                "name": b.name,
-                "description": b.description,
-                "earned_at": b.earned_at,
-            }
-            for b in badge_rows
-        ],
+        "badges": unique_badges,
     }
 
 

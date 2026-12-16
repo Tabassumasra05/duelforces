@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
+import MatchOverModal from "../components/MatchOverModal";
 import { useAuth } from "../context/AuthContext";
 import { formatIST, parseUtcDate } from "../utils/time";
 
@@ -28,6 +29,7 @@ export default function DuelPage() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [refreshingPlayer, setRefreshingPlayer] = useState(null);
   const [playerCooldowns, setPlayerCooldowns] = useState({});
+  const [showResultModal, setShowResultModal] = useState(false);
   const duelStateRef = useRef(null);
   duelStateRef.current = duel;
 
@@ -99,11 +101,10 @@ export default function DuelPage() {
     loadDuel(false);
   }, [loadDuel]);
 
-  // Poll every 5s in ready_check / finalizing, and every 10s during active duels.
+  // Poll every 5 seconds during ready_check, active, or finalizing so all players update quickly.
   useEffect(() => {
     if (!duel || (duel.status !== "ready_check" && duel.status !== "active" && duel.status !== "finalizing")) return;
-    const ms = duel.status === "active" ? 10000 : 5000;
-    const interval = setInterval(() => loadDuel(true), ms);
+    const interval = setInterval(() => loadDuel(true), 5000);
     return () => clearInterval(interval);
   }, [duel?.status, loadDuel]);
 
@@ -121,6 +122,18 @@ export default function DuelPage() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [user, refreshPlayer]);
+
+  // Show Match Over popup once per participant when duel completes.
+  useEffect(() => {
+    if (!duel || duel.status !== "completed" || !user?.id) return;
+    const isPart = user.id === duel.challenger?.id || user.id === duel.opponent?.id;
+    if (!isPart) return;
+    const seenKey = `df_seen_result_${user.id}_duel_${duel.id}`;
+    if (!localStorage.getItem(seenKey)) {
+      localStorage.setItem(seenKey, "1");
+      setShowResultModal(true);
+    }
+  }, [duel?.status, duel?.id, duel?.challenger?.id, duel?.opponent?.id, user?.id]);
 
   // Smooth 1-second local countdown tick.
   useEffect(() => {
@@ -177,11 +190,34 @@ export default function DuelPage() {
   const myRerollsLeft = isChallenger ? 2 - duel.challenger_rerolls : isOpponent ? 2 - duel.opponent_rerolls : 0;
   const myReady = isChallenger ? duel.challenger_ready : isOpponent ? duel.opponent_ready : false;
 
+  const winnerUser =
+    duel.status === "completed" && !duel.is_draw
+      ? duel.winner_id === duel.challenger?.id
+        ? duel.challenger
+        : duel.opponent
+      : null;
+  const matchOverLabel =
+    duel.status === "completed"
+      ? duel.is_draw
+        ? "Match Over • Draw"
+        : winnerUser
+        ? `Match Over • @${winnerUser.username} won`
+        : "Match Over"
+      : duel.status.toUpperCase();
+
+  const mySolved = isChallenger ? duel.scoreboard.challenger_solved : duel.scoreboard.opponent_solved;
+  const myTime = isChallenger ? duel.scoreboard.challenger_total_seconds : duel.scoreboard.opponent_total_seconds;
+  const myBefore = isChallenger ? duel.challenger_rating_before : duel.opponent_rating_before;
+  const myAfter = isChallenger ? duel.challenger_rating_after : duel.opponent_rating_after;
+  const oppUser = isChallenger ? duel.opponent : duel.challenger;
+  const myBadges = (duel.new_badges || []).filter((b) => b.user_id === user?.id);
+
   const handleRematch = async () => {
     setActionErr("");
     setBusy(true);
     try {
       const next = await api.post(`/api/duels/${duel.id}/rematch`);
+      setShowResultModal(false);
       navigate(`/duels/${next.id}`);
     } catch (err) {
       setActionErr(err.message);
@@ -192,6 +228,28 @@ export default function DuelPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+      <MatchOverModal
+        open={showResultModal && duel.status === "completed" && isParticipant}
+        mode="DUEL"
+        isDraw={duel.is_draw}
+        isWinner={!duel.is_draw && duel.winner_id === user?.id}
+        opponentName={oppUser?.username ?? null}
+        solvedCount={mySolved}
+        problemCount={duel.problem_count}
+        solveSeconds={myTime}
+        ratingBefore={myBefore}
+        ratingAfter={myAfter}
+        isRated={duel.is_rated}
+        newBadges={myBadges}
+        onRematch={duel.opponent ? handleRematch : null}
+        rematchBusy={busy}
+        rematchError={actionErr}
+        onNewGame={() => {
+          setShowResultModal(false);
+          navigate("/arena");
+        }}
+        onViewScoreboard={() => setShowResultModal(false)}
+      />
       {actionErr && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
           {actionErr}
@@ -227,7 +285,7 @@ export default function DuelPage() {
                 ? "Finalizing results..."
                 : duel.status === "ready_check"
                 ? `Ready Check: ${formatMmSs(secondsLeft)}`
-                : duel.status.toUpperCase()}
+                : matchOverLabel}
             </span>
           </div>
         </div>
@@ -408,6 +466,17 @@ export default function DuelPage() {
         </div>
       )}
 
+      {/* Spectator banner */}
+      {duel.status === "completed" && isSpectator && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-center text-sm font-semibold text-sky-200">
+          {duel.is_draw
+            ? "The duel ended in a draw!"
+            : winnerUser
+            ? `@${winnerUser.username} won the duel!`
+            : "Match over!"}
+        </div>
+      )}
+
       {/* Finalizing banner */}
       {duel.status === "finalizing" && (
         <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
@@ -446,9 +515,9 @@ export default function DuelPage() {
               {(duel.new_badges || []).length > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-sky-400">New Badges:</span>
-                  {duel.new_badges.map((b, i) => (
+                  {Array.from(new Map(duel.new_badges.map((b) => [b.slug, b])).values()).map((b) => (
                     <span
-                      key={i}
+                      key={b.slug}
                       title={b.description}
                       className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300"
                     >

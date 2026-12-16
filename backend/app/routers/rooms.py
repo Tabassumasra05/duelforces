@@ -44,17 +44,22 @@ def serialize_room(room: Room, db: Session, platform_error: str | None = None) -
 
     new_badges = []
     if room.status == "FINISHED":
-        rows = db.query(UserBadge).filter(UserBadge.room_id == room.id).all()
-        new_badges = [
-            {
-                "user_id": b.user_id,
-                "slug": b.slug,
-                "name": b.name,
-                "description": b.description,
-                "earned_at": b.earned_at,
-            }
-            for b in rows
-        ]
+        rows = db.query(UserBadge).filter(UserBadge.room_id == room.id).order_by(UserBadge.id.asc()).all()
+        seen_nb = set()
+        for b in rows:
+            key = (b.user_id, b.slug)
+            if key in seen_nb:
+                continue
+            seen_nb.add(key)
+            new_badges.append(
+                {
+                    "user_id": b.user_id,
+                    "slug": b.slug,
+                    "name": b.name,
+                    "description": b.description,
+                    "earned_at": b.earned_at,
+                }
+            )
 
     data = {
         "id": room.id,
@@ -494,3 +499,20 @@ def decline_room_invite(
     )
     db.commit()
     return serialize_room(room, db)
+
+
+@router.post("/{code}/rematch", status_code=status.HTTP_201_CREATED)
+def rematch_room(
+    code: str,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Send a Duel Room rematch invite to the same opponent with identical match settings."""
+    room = db.query(Room).filter(Room.code == code.strip().upper()).first()
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+    try:
+        new_room = room_engine.create_room_rematch(db, room, user)
+    except RoomEngineError as exc:
+        return _error_response(exc)
+    return serialize_room(new_room, db)

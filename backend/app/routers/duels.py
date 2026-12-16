@@ -27,17 +27,22 @@ def _serialize_duel(duel: Duel, platform_error: str | None = None, db: Session |
 
     new_badges = []
     if db is not None and duel.status == "completed":
-        rows = db.query(UserBadge).filter(UserBadge.duel_id == duel.id).all()
-        new_badges = [
-            {
-                "user_id": b.user_id,
-                "slug": b.slug,
-                "name": b.name,
-                "description": b.description,
-                "earned_at": b.earned_at,
-            }
-            for b in rows
-        ]
+        rows = db.query(UserBadge).filter(UserBadge.duel_id == duel.id).order_by(UserBadge.id.asc()).all()
+        seen_nb = set()
+        for b in rows:
+            key = (b.user_id, b.slug)
+            if key in seen_nb:
+                continue
+            seen_nb.add(key)
+            new_badges.append(
+                {
+                    "user_id": b.user_id,
+                    "slug": b.slug,
+                    "name": b.name,
+                    "description": b.description,
+                    "earned_at": b.earned_at,
+                }
+            )
 
     data = {
         "id": duel.id,

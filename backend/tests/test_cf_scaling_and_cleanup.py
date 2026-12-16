@@ -40,18 +40,20 @@ def _signup(client, db_session, email, username, cf_handle=None):
     return u
 
 
-def _make_live_room(client, db_session, host_uname, guest_uname, rating=1200, problem_key="100:A"):
-    cid_str, idx_str = problem_key.split(":", 1)
-    if not db_session.query(CodeforcesProblem).filter_by(contest_id=int(cid_str), problem_index=idx_str).first():
-        db_session.add(
-            CodeforcesProblem(contest_id=int(cid_str), problem_index=idx_str, name=f"P{cid_str}", rating=rating, tags_json='["math"]', contest_year=2025)
-        )
-        db_session.commit()
+def _make_live_room(client, db_session, host_uname, guest_uname, rating=1200, problem_key="100:A", extra_problems=()):
+    for pk in (problem_key, *extra_problems):
+        cid_str, idx_str = pk.split(":", 1)
+        if not db_session.query(CodeforcesProblem).filter_by(contest_id=int(cid_str), problem_index=idx_str).first():
+            db_session.add(
+                CodeforcesProblem(contest_id=int(cid_str), problem_index=idx_str, name=f"P{cid_str}{idx_str}", rating=rating, tags_json='["math"]', contest_year=2025)
+            )
+    db_session.commit()
 
+    prob_count = 1 + len(extra_problems)
     client.post("/api/auth/login", json={"identifier": host_uname, "password": "Password1"})
     code = client.post(
         "/api/rooms",
-        json={"mode": "DUEL", "platform": "codeforces", "problem_count": 1, "cf_min_rating": rating, "cf_max_rating": rating, "duration_minutes": 30},
+        json={"mode": "DUEL", "platform": "codeforces", "problem_count": prob_count, "cf_min_rating": rating, "cf_max_rating": rating, "duration_minutes": 30},
     ).json()["code"]
     client.post("/api/auth/login", json={"identifier": guest_uname, "password": "Password1"})
     assert client.post("/api/rooms/join", json={"code": code}).status_code == 200
@@ -72,8 +74,8 @@ def test_shared_recent_status_poller_updates_multiple_live_games_in_one_call(cli
     monkeypatch.setattr(codeforces_service, "ensure_cf_problemset_cached", lambda db, force=False: None)
     monkeypatch.setattr(codeforces_service, "get_cf_solved_and_attempted", lambda h: (set(), set()))
 
-    code_a = _make_live_room(client, db_session, "rp1", "rp2", rating=1200, problem_key="100:A")
-    code_b = _make_live_room(client, db_session, "rp3", "rp4", rating=1300, problem_key="101:A")
+    code_a = _make_live_room(client, db_session, "rp1", "rp2", rating=1200, problem_key="100:A", extra_problems=("100:B",))
+    code_b = _make_live_room(client, db_session, "rp3", "rp4", rating=1300, problem_key="101:A", extra_problems=("101:B",))
 
     room_a = db_session.query(Room).filter(Room.code == code_a).first()
     room_b = db_session.query(Room).filter(Room.code == code_b).first()

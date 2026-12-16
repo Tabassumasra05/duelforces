@@ -1,6 +1,7 @@
 """Achievement and badge evaluation engine for duel, battle, quick match, coding volume, CF rank, and consistency."""
 
 import json
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -55,6 +56,10 @@ def _award(
 ) -> None:
     if slug in existing_slugs:
         return
+    if db.query(UserBadge.id).filter(UserBadge.user_id == user_id, UserBadge.slug == slug).first() is not None:
+        existing_slugs.add(slug)
+        return
+
     name, desc = BADGE_CATALOG[slug]
     badge = UserBadge(
         user_id=user_id,
@@ -64,7 +69,15 @@ def _award(
         duel_id=duel_id,
         room_id=room_id,
     )
-    db.add(badge)
+    # Use a savepoint so concurrent badge checks never crash or create duplicates.
+    try:
+        with db.begin_nested():
+            db.add(badge)
+            db.flush()
+    except IntegrityError:
+        existing_slugs.add(slug)
+        return
+
     db.add(
         Notification(
             user_id=user_id,
