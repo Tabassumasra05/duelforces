@@ -15,7 +15,7 @@ DuelForces is an open competitive programming battleground where coders link the
   - **Avatars**: Custom upload (`<= 1 MB`, JPG/PNG/WebP resized to WebP in DB), Codeforces avatar fallback, or initials.
   - **Per-Mode Stats**: Breakdown across Quick Match, Duel Room, and Battle Room (including best Battle finish).
 - **Three Game Modes**:
-  - **⚡ Quick Match**: Ranked 1v1 matchmaking queue (`codeforces`, `leetcode`, or `mix`) with closest Duel Elo pairing, widening rating window (`±100` to `±400`, then any rating), 15s stale-poll cleanup, and anti-rematch guard.
+  - **⚡ Quick Match**: Ranked 1v1 matchmaking queue (`codeforces`, `leetcode`, or `mix`) where players pick `1`, `2`, or `3` problems (Mix: `2` or `3`), matching closest Duel Elo with same platform & problem count, widening rating window (`±100` to `±400`, then any rating), 15s stale-poll cleanup, and anti-rematch guard.
   - **⚔️ Duel Room**: Private or public 1v1 room with a 6-character shareable join code (`/room/{code}`), plus direct invitations from profiles/Arena.
   - **👥 Battle Room**: 3–10 player contest with mini-ICPC live scoreboard, 1st/2nd/3rd podium standings, and optional pairwise Elo.
 - **Leaderboards & Badges**:
@@ -28,9 +28,9 @@ DuelForces is an open competitive programming battleground where coders link the
 
 | Mode | Players | Access | Problems & Timer | Elo Rating |
 | :--- | :--- | :--- | :--- | :--- |
-| **⚡ Quick Match** | 2 | Matchmaking Queue | 1 problem (Mix: 1 CF + 1 LC), 30 min | Always Rated |
-| **⚔️ Duel Room** | 2 | 6-char code / link / invite | 1, 3, or 5 problems; 10–180 min | Host chooses Rated / Unrated |
-| **👥 Battle Room** | 3–10 | 6-char code / link / Open Rooms | 1, 3, or 5 problems; 10–180 min | Optional Pairwise Elo |
+| **⚡ Quick Match** | 2 | Matchmaking Queue | 1, 2, or 3 problems (Mix: 2 or 3), 30 min | Always Rated |
+| **⚔️ Duel Room** | 2 | 6-char code / link / invite | 1 to 6 problems (Mix: 2–6); 10–180 min | Host chooses Rated / Unrated |
+| **👥 Battle Room** | 3–10 | 6-char code / link / Open Rooms | 1 to 6 problems (Mix: 2–6); 10–180 min | Optional Pairwise Elo |
 
 ---
 

@@ -128,9 +128,8 @@ def _validate_room_settings(
 
     if platform not in ("codeforces", "leetcode", "mix"):
         raise RoomEngineError("Platform must be codeforces, leetcode, or mix.")
-    allowed_counts = (1, 2, 3, 5) if (mode == "QUICK_MATCH" and platform == "mix") else (1, 3, 5)
-    if problem_count not in allowed_counts:
-        raise RoomEngineError("Number of problems must be 1, 3, or 5.")
+    if not isinstance(problem_count, int) or problem_count < 1 or problem_count > 6:
+        raise RoomEngineError("Number of problems must be a whole number between 1 and 6.")
     if not isinstance(duration_minutes, int) or duration_minutes < 10 or duration_minutes > 180:
         raise RoomEngineError("Duration must be a whole number between 10 and 180 minutes.")
 
@@ -140,7 +139,7 @@ def _validate_room_settings(
         cf_count, lc_count = 0, problem_count
     else:
         if problem_count < 2:
-            raise RoomEngineError("Mix requires at least 2 problems (choose 3 or 5).")
+            raise RoomEngineError("Mix requires at least 2 problems (choose 2 to 6).")
         if cf_count < 1 or lc_count < 1 or (cf_count + lc_count) != problem_count:
             raise RoomEngineError("For Mix, CF + LC counts must each be >= 1 and sum to total.")
 
@@ -561,19 +560,7 @@ def _pick_cf_for_players(db: Session, room: Room, players: list[User], include_t
     if room.cf_increasing_difficulty and room.cf_count > 1:
         min_r = room.cf_min_rating or 800
         max_r = room.cf_max_rating or 3500
-        step = max(100, (max_r - min_r) // room.cf_count)
-        picked = []
-        used_ids = set()
-        for i in range(room.cf_count):
-            band_lo = min_r + i * step
-            band_hi = max_r if i == room.cf_count - 1 else min(max_r, band_lo + step)
-            pool = [p for p in candidates if p.id not in used_ids and band_lo <= (p.rating or 0) <= band_hi]
-            if not pool:
-                pool = [p for p in candidates if p.id not in used_ids]
-            c = random.choice(pool)
-            picked.append(c)
-            used_ids.add(c.id)
-        picked.sort(key=lambda p: p.rating or 0)
+        picked = codeforces_service.pick_cf_increasing_spread(candidates, room.cf_count, min_r, max_r)
     else:
         picked = random.sample(candidates, room.cf_count)
 

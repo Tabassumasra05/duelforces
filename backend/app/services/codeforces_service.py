@@ -352,3 +352,25 @@ def get_cf_solved_and_attempted(handle: str) -> tuple[set[tuple[int, str]], set[
         if sub.get("verdict") == "OK":
             solved.add(key)
     return solved, attempted
+
+
+def pick_cf_increasing_spread(candidates: list, count: int, min_r: int, max_r: int) -> list:
+    """Pick `count` problems spread evenly across [min_r, max_r] (e.g. 4 in 1200-1800 -> 1200,1400,1600,1800)."""
+    if count <= 1 or len(candidates) <= 1:
+        return random.sample(candidates, count)
+
+    picked = []
+    used_ids = set()
+    for i in range(count):
+        # Compute evenly spaced target rating for slot i and round to nearest 100.
+        raw_target = min_r + ((max_r - min_r) * i) / (count - 1)
+        target = round(raw_target / 100) * 100
+        remaining = [p for p in candidates if p.id not in used_ids]
+        min_dist = min(abs((p.rating or target) - target) for p in remaining)
+        closest_pool = [p for p in remaining if abs((p.rating or target) - target) == min_dist]
+        choice = random.choice(closest_pool)
+        picked.append(choice)
+        used_ids.add(choice.id)
+
+    picked.sort(key=lambda p: p.rating or 0)
+    return picked

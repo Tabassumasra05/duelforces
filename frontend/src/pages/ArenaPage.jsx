@@ -25,6 +25,7 @@ export default function ArenaPage() {
 
   // Quick Match state
   const [qmPlatform, setQmPlatform] = useState("codeforces");
+  const [qmCount, setQmCount] = useState(1);
   const [qmState, setQmState] = useState({ status: "idle" }); // idle | searching
   const [qmErr, setQmErr] = useState("");
   const [qmMissing, setQmMissing] = useState(null);
@@ -119,7 +120,10 @@ export default function ArenaPage() {
     setQmErr("");
     setQmMissing(null);
     try {
-      const res = await api.post("/api/matchmaking/join", { platform: qmPlatform });
+      const res = await api.post("/api/matchmaking/join", {
+        platform: qmPlatform,
+        problem_count: qmCount,
+      });
       if (res.status === "matched" && res.room_code) {
         navigate(`/room/${res.room_code}`);
       } else {
@@ -213,7 +217,7 @@ export default function ArenaPage() {
             </div>
             <h2 className="mt-2 text-lg font-bold text-white">Instant Matchmaking</h2>
             <p className="mt-1 text-xs text-slate-400">
-              1 problem (Mix: 1 CF + 1 LC), 30 min, rated. Matches closest Duel Elo with a widening rating window.
+              Choose platform and 1–3 problems (30 min, rated). Matches closest Duel Elo on the same settings.
             </p>
             <div className="mt-4 flex gap-1.5">
               {["codeforces", "leetcode", "mix"].map((p) => (
@@ -221,7 +225,10 @@ export default function ArenaPage() {
                   key={p}
                   type="button"
                   disabled={qmState.status === "searching"}
-                  onClick={() => setQmPlatform(p)}
+                  onClick={() => {
+                    setQmPlatform(p);
+                    if (p === "mix" && qmCount < 2) setQmCount(2);
+                  }}
                   className={`flex-1 rounded-md border px-2 py-1 text-xs font-semibold capitalize ${
                     qmPlatform === p
                       ? "border-sky-400 bg-sky-500/15 text-sky-300"
@@ -229,6 +236,24 @@ export default function ArenaPage() {
                   }`}
                 >
                   {p}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex items-center gap-1.5">
+              <span className="text-[11px] text-slate-400">Problems:</span>
+              {[1, 2, 3].map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  disabled={qmState.status === "searching" || (qmPlatform === "mix" && cnt === 1)}
+                  onClick={() => setQmCount(cnt)}
+                  className={`flex-1 rounded-md border px-2 py-1 text-xs font-semibold disabled:opacity-35 ${
+                    qmCount === cnt
+                      ? "border-sky-400 bg-sky-500/15 text-sky-300"
+                      : "border-slate-700 text-slate-400"
+                  }`}
+                >
+                  {cnt}
                 </button>
               ))}
             </div>
@@ -252,7 +277,8 @@ export default function ArenaPage() {
                   <span>{qmState.queue_count || 1} in queue</span>
                 </div>
                 <p className="text-slate-400">
-                  Rating window: {qmState.rating_window ? `±${qmState.rating_window}` : "Any rating"}
+                  {qmState.problem_count || qmCount} problem(s) • Window:{" "}
+                  {qmState.rating_window ? `±${qmState.rating_window}` : "Any rating"}
                 </p>
                 <button
                   type="button"

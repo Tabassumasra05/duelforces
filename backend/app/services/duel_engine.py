@@ -129,8 +129,8 @@ def create_duel_challenge(
 
     if platform not in ("codeforces", "leetcode", "mix"):
         raise DuelEngineError("Platform must be 'codeforces', 'leetcode', or 'mix'.")
-    if problem_count not in (1, 3, 5):
-        raise DuelEngineError("Number of problems must be 1, 3, or 5.")
+    if not isinstance(problem_count, int) or problem_count < 1 or problem_count > 6:
+        raise DuelEngineError("Number of problems must be a whole number between 1 and 6.")
     if not isinstance(duration_minutes, int) or duration_minutes < 10 or duration_minutes > 180:
         raise DuelEngineError("Duration must be a whole number between 10 and 180 minutes.")
 
@@ -148,7 +148,7 @@ def create_duel_challenge(
         cf_count, lc_count = 0, problem_count
     else:
         if problem_count < 2:
-            raise DuelEngineError("Mix duels require at least 2 problems (choose 3 or 5).")
+            raise DuelEngineError("Mix duels require at least 2 problems (choose 2 to 6).")
         if cf_count < 1 or lc_count < 1 or (cf_count + lc_count) != problem_count:
             raise DuelEngineError("For Mix duels, CF + LC problem counts must each be >= 1 and sum to total.")
 
@@ -278,22 +278,9 @@ def _pick_cf_problems(
         )
 
     if duel.cf_increasing_difficulty and duel.cf_count > 1:
-        # Try picking across rating bands first, then sort ascending by rating.
         min_r = duel.cf_min_rating or 800
         max_r = duel.cf_max_rating or 3500
-        step = max(100, (max_r - min_r) // duel.cf_count)
-        picked = []
-        used_ids = set()
-        for i in range(duel.cf_count):
-            band_lo = min_r + i * step
-            band_hi = max_r if i == duel.cf_count - 1 else min(max_r, band_lo + step)
-            band_pool = [p for p in candidates if p.id not in used_ids and band_lo <= (p.rating or 0) <= band_hi]
-            if not band_pool:
-                band_pool = [p for p in candidates if p.id not in used_ids]
-            choice = random.choice(band_pool)
-            picked.append(choice)
-            used_ids.add(choice.id)
-        picked.sort(key=lambda p: p.rating or 0)
+        picked = codeforces_service.pick_cf_increasing_spread(candidates, duel.cf_count, min_r, max_r)
     else:
         picked = random.sample(candidates, duel.cf_count)
 

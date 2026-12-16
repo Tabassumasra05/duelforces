@@ -137,3 +137,42 @@ def test_room_30m_expiry_multiplayer_exclusion_and_ready_timeout(client, db_sess
     assert live_state["status"] == "LIVE"
     assert len(live_state["players"]) == 3
     assert all(p["user"]["username"] != "bp4" for p in live_state["players"])
+
+
+def test_problem_counts_1_to_6_and_even_cf_increasing_spread(client, db_session, monkeypatch):
+    _signup_user(client, db_session, "s1@example.com", "spread1", cf_handle="cf_s1")
+    client.post("/api/auth/logout")
+    _signup_user(client, db_session, "s2@example.com", "spread2", cf_handle="cf_s2")
+
+    # Seed CF problems at 1200, 1400, 1600, 1800
+    for idx, rating in enumerate((1200, 1400, 1600, 1800)):
+        db_session.add(CodeforcesProblem(contest_id=900 + idx, problem_index="A", name=f"Spread{rating}", rating=rating, tags_json='["dp"]', contest_year=2025))
+    db_session.commit()
+    monkeypatch.setattr(codeforces_service, "ensure_cf_problemset_cached", lambda db, force=False: None)
+    monkeypatch.setattr(codeforces_service, "get_cf_solved_and_attempted", lambda h: (set(), set()))
+
+    client.post("/api/auth/login", json={"identifier": "spread1", "password": "Password1"})
+    # Problem count 0 or 7 rejected
+    assert client.post("/api/rooms", json={"mode": "DUEL", "platform": "codeforces", "problem_count": 0, "duration_minutes": 30}).status_code == 400
+    assert client.post("/api/rooms", json={"mode": "DUEL", "platform": "codeforces", "problem_count": 7, "duration_minutes": 30}).status_code == 400
+
+    # 4 problems with increasing difficulty from 1200 to 1800 -> picks 1200, 1400, 1600, 1800
+    code = client.post(
+        "/api/rooms",
+        json={
+            "mode": "DUEL",
+            "platform": "codeforces",
+            "problem_count": 4,
+            "cf_min_rating": 1200,
+            "cf_max_rating": 1800,
+            "cf_increasing_difficulty": True,
+            "duration_minutes": 45,
+        },
+    ).json()["code"]
+
+    client.post("/api/auth/login", json={"identifier": "spread2", "password": "Password1"})
+    assert client.post("/api/rooms/join", json={"code": code}).status_code == 200
+    client.post("/api/auth/login", json={"identifier": "spread1", "password": "Password1"})
+    started = client.post(f"/api/rooms/{code}/start").json()
+    diffs = [int(p["difficulty_label"]) for p in started["problems"]]
+    assert diffs == [1200, 1400, 1600, 1800]

@@ -14,6 +14,7 @@ os.environ["JWT_SECRET"] = "test-jwt-secret-key-that-is-over-32-chars-long"
 os.environ["FRONTEND_ORIGIN"] = "http://localhost:5173"
 os.environ["ADMIN_EMAILS"] = "admin@iiita.ac.in"
 os.environ["SMTP_HOST"] = ""
+os.environ["MOCK_MODE"] = "false"
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402

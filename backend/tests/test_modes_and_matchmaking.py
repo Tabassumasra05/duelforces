@@ -192,3 +192,36 @@ def test_quick_match_closest_rating_widening_stale_and_rematch_guard(client, db_
         db_session.add(RoomPlayer(room_id=rm.id, user_id=u3.id, final_rank=2))
     db_session.commit()
     assert matchmaking_service._blocked_repeated_rematch(db_session, u1.id, u3.id) is True
+
+
+def test_quick_match_requires_same_problem_count(client, db_session, monkeypatch):
+    _mk(client, db_session, "qc1@example.com", "qcnt1", duel_rating=1200, cf_handle="cf_qc1")
+    client.post("/api/auth/logout")
+    _mk(client, db_session, "qc2@example.com", "qcnt2", duel_rating=1200, cf_handle="cf_qc2")
+    client.post("/api/auth/logout")
+    _mk(client, db_session, "qc3@example.com", "qcnt3", duel_rating=1200, cf_handle="cf_qc3")
+
+    db_session.add_all([
+        CodeforcesProblem(contest_id=950, problem_index="A", name="QC1", rating=1200, tags_json='["math"]', contest_year=2025),
+        CodeforcesProblem(contest_id=951, problem_index="A", name="QC2", rating=1200, tags_json='["math"]', contest_year=2025),
+    ])
+    db_session.commit()
+    monkeypatch.setattr(codeforces_service, "ensure_cf_problemset_cached", lambda db, force=False: None)
+    monkeypatch.setattr(codeforces_service, "get_cf_solved_and_attempted", lambda h: (set(), set()))
+
+    # qcnt1 queues for 2 problems; qcnt2 queues for 1 problem -> must NOT match!
+    client.post("/api/auth/login", json={"identifier": "qcnt1", "password": "Password1"})
+    r1 = client.post("/api/matchmaking/join", json={"platform": "codeforces", "problem_count": 2}).json()
+    assert r1["status"] == "searching"
+
+    client.post("/api/auth/login", json={"identifier": "qcnt2", "password": "Password1"})
+    r2 = client.post("/api/matchmaking/join", json={"platform": "codeforces", "problem_count": 1}).json()
+    assert r2["status"] == "searching"
+
+    # qcnt3 queues for 2 problems -> matches qcnt1 with 2 problems!
+    client.post("/api/auth/login", json={"identifier": "qcnt3", "password": "Password1"})
+    r3 = client.post("/api/matchmaking/join", json={"platform": "codeforces", "problem_count": 2}).json()
+    assert r3["status"] == "matched"
+    room = db_session.query(Room).filter(Room.code == r3["room_code"]).first()
+    assert room.problem_count == 2
+    assert len(room.problems) == 2

@@ -28,7 +28,7 @@ BADGE_CATALOG = {
     "streak_5": ("5-Win Streak", "Won 5 duels in a row."),
     "giant_slayer": ("Giant Slayer", "Defeated an opponent rated 200+ Duel Elo higher."),
     "speed_demon": ("Speed Demon", "Solved a duel problem in under 5 minutes."),
-    "clean_sweep": ("Clean Sweep", "Won a 3 or 5 problem game solving every problem."),
+    "clean_sweep": ("Clean Sweep", "Won a match with 3+ problems solving every problem."),
     "platform_master": ("Platform Master", "Won games on both Codeforces and LeetCode."),
     "solved_100": ("100 Solved", "Solved 100+ combined problems across CF and LeetCode."),
     "solved_250": ("250 Solved", "Solved 250+ combined problems across CF and LeetCode."),
@@ -162,7 +162,7 @@ def evaluate_badges_for_user(
             if my_before is not None and opp_before is not None and (opp_before - my_before) >= 200:
                 _award(db, user.id, "giant_slayer", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-            if triggering_duel.problem_count in (3, 5):
+            if triggering_duel.problem_count >= 3:
                 solved_cnt = sum(1 for p in triggering_duel.problems if getattr(p, f"{role}_status") == "solved")
                 if solved_cnt == triggering_duel.problem_count:
                     _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id, room_id, link)
@@ -196,7 +196,7 @@ def evaluate_badges_for_user(
                 if beat_giant:
                     _award(db, user.id, "giant_slayer", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-                if triggering_room.problem_count in (3, 5) and my_rp.total_solved == triggering_room.problem_count:
+                if triggering_room.problem_count >= 3 and my_rp.total_solved == triggering_room.problem_count:
                     _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id, room_id, link)
 
     # 4. Combined solved, CF rank, and 60-day consistency

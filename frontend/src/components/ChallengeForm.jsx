@@ -37,7 +37,7 @@ export default function ChallengeForm({
   const [cfMaxRating, setCfMaxRating] = useState(defaultMax);
   const [cfIncreasing, setCfIncreasing] = useState(false);
   const [cfMinYear, setCfMinYear] = useState("");
-  const [lcDiffs, setLcDiffs] = useState(["Easy", "Medium", "Hard", "Medium", "Hard"]);
+  const [lcDiffs, setLcDiffs] = useState(["Easy", "Medium", "Hard", "Medium", "Hard", "Easy"]);
   const [includeTagsText, setIncludeTagsText] = useState("");
   const [excludeTagsText, setExcludeTagsText] = useState("");
   const [durationStr, setDurationStr] = useState("30");
@@ -70,15 +70,15 @@ export default function ChallengeForm({
     } else if (preset === "lc_sprint") {
       setPlatform("leetcode");
       setProblemCount(3);
-      setLcDiffs(["Easy", "Medium", "Hard", "Medium", "Hard"]);
+      setLcDiffs(["Easy", "Medium", "Hard", "Medium", "Hard", "Easy"]);
       setDurationStr("45");
       setIsRated(true);
     } else if (preset === "mix") {
       setPlatform("mix");
-      setProblemCount(3);
+      setProblemCount(4);
       setCfCount(2);
-      setLcCount(1);
-      setLcDiffs(["Medium", "Easy", "Hard", "Medium", "Hard"]);
+      setLcCount(2);
+      setLcDiffs(["Easy", "Medium", "Hard", "Medium", "Hard", "Easy"]);
       setDurationStr("60");
       setIsRated(true);
     }
@@ -87,20 +87,23 @@ export default function ChallengeForm({
   const handlePlatformChange = (nextPlat) => {
     setPlatform(nextPlat);
     if (nextPlat === "mix") {
-      const total = problemCount < 2 ? 3 : problemCount;
+      const total = problemCount < 2 ? 2 : problemCount;
       setProblemCount(total);
-      setCfCount(total === 3 ? 2 : 3);
-      setLcCount(total === 3 ? 1 : 2);
+      const cf = Math.ceil(total / 2);
+      setCfCount(cf);
+      setLcCount(total - cf);
     }
   };
 
   const handleCountChange = (count) => {
-    setProblemCount(count);
+    const valid = Math.max(1, Math.min(6, Number(count) || 1));
+    setProblemCount(valid);
     if (platform === "mix") {
-      const total = count < 2 ? 3 : count;
+      const total = valid < 2 ? 2 : valid;
       setProblemCount(total);
-      setCfCount(total === 3 ? 2 : 3);
-      setLcCount(total === 3 ? 1 : 2);
+      const cf = Math.ceil(total / 2);
+      setCfCount(cf);
+      setLcCount(total - cf);
     }
   };
 
@@ -256,19 +259,19 @@ export default function ChallengeForm({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">Problems</label>
-          <div className="flex gap-2">
-            {[1, 3, 5].map((cnt) => (
+          <label className="mb-1 block text-xs font-medium text-slate-300">Problems (1–6)</label>
+          <div className="grid grid-cols-6 gap-1.5">
+            {[1, 2, 3, 4, 5, 6].map((cnt) => (
               <button
                 key={cnt}
                 type="button"
                 disabled={platform === "mix" && cnt === 1}
                 onClick={() => handleCountChange(cnt)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-35 ${
+                className={`rounded-lg border py-2 text-xs font-semibold disabled:opacity-35 ${
                   problemCount === cnt ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400"
                 }`}
               >
-                {cnt} {cnt === 1 ? "Problem" : "Problems"}
+                {cnt}
               </button>
             ))}
           </div>
@@ -369,7 +372,7 @@ export default function ChallengeForm({
       {effectiveLcCount > 0 && (
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="text-xs font-semibold text-sky-400">LeetCode Difficulties</div>
-          <div className="grid gap-2 sm:grid-cols-5">
+          <div className="grid gap-2 sm:grid-cols-6">
             {Array.from({ length: effectiveLcCount }).map((_, idx) => (
               <div key={idx}>
                 <label className="mb-1 block text-xs text-slate-400">LC #{idx + 1}</label>

@@ -81,13 +81,13 @@ This document explains how every part of DuelForces works, why key design decisi
 ## 4. Mode Flows & Pairwise Elo
 
 ### Quick Match (`QUICK_MATCH`)
-1. Player picks `codeforces`, `leetcode`, or `mix` and clicks **Find Match** (`POST /api/matchmaking/join`).
+1. Player picks `codeforces`, `leetcode`, or `mix` plus `1`, `2`, or `3` problems (`2` or `3` for Mix) and clicks **Find Match** (`POST /api/matchmaking/join`).
 2. Frontend polls `POST /api/matchmaking/poll` every 3 seconds. Any queue entry whose `last_polled_at` is older than **15 seconds** (e.g. closed tab) is purged.
 3. Matching rules:
-   - Same platform, closest `duel_rating`.
+   - Same platform **and same problem count**, closest `duel_rating`.
    - Rating window starts at `±100`, widens by `+50` every 15 seconds (`100 -> 150 -> 200 -> 250 -> 300 -> 350 -> 400`), and becomes `Any rating` after 105s. Both players' current windows must permit the match.
    - **Anti-Rematch Guard**: If the last 3 Quick Matches within 1 hour for either player were all against the same candidate, that pairing is blocked.
-4. Matched pair enters a `QUICK_MATCH` room (`1` problem — or `1 CF + 1 LC` for Mix — `30` min, `is_rated=True`, CF rating = average `±100`, LC = `Medium`) directly in `READY_CHECK`.
+4. Matched pair enters a `QUICK_MATCH` room (`1–3` problems, `30` min, `is_rated=True`, CF rating = average `±100`, LC = `Medium`) directly in `READY_CHECK`.
 
 ### Pairwise Elo in Battle Rooms (3–10 Players)
 For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a mini 1v1 match based on `final_rank`:

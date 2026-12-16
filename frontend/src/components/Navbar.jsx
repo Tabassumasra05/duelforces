@@ -88,7 +88,7 @@ export default function Navbar() {
         </div>
       )}
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <Link to={user ? "/arena" : "/"} className="flex shrink-0 items-center">
+        <Link to="/" className="flex shrink-0 items-center">
           <Logo size={32} />
         </Link>
 
@@ -148,6 +148,9 @@ export default function Navbar() {
         <nav className="hidden items-center gap-1 md:flex">
           {user ? (
             <>
+              <NavLink to="/" end className={navLinkClass}>
+                Home
+              </NavLink>
               <NavLink to="/arena" className={navLinkClass}>
                 Arena
               </NavLink>
@@ -216,6 +219,9 @@ export default function Navbar() {
           <div className="flex flex-col gap-2">
             {user ? (
               <>
+                <NavLink to="/" end onClick={() => setMenuOpen(false)} className={navLinkClass}>
+                  Home
+                </NavLink>
                 <NavLink to="/arena" onClick={() => setMenuOpen(false)} className={navLinkClass}>
                   Arena
                 </NavLink>

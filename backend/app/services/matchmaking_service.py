@@ -1,6 +1,7 @@
-"""Ranked 1v1 Quick Match matchmaking service with widening rating windows and stale-poll cleanup."""
+"""Ranked 1v1 Quick Match matchmaking service with widening rating windows, problem count matching, and stale cleanup."""
 
 from datetime import timedelta
+import json
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -68,29 +69,31 @@ def _blocked_repeated_rematch(db: Session, uid1: int, uid2: int) -> bool:
 def _rounded_cf_avg(db: Session, u1: User, u2: User) -> int:
     c1 = db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id == u1.id).first()
     c2 = db.query(CodeforcesProfileCache).filter(CodeforcesProfileCache.user_id == u2.id).first()
-    r1 = (c1.rating if c1 and c1.rating else 1200)
-    r2 = (c2.rating if c2 and c2.rating else 1200)
+    r1 = c1.rating if c1 and c1.rating else 1200
+    r2 = c2.rating if c2 and c2.rating else 1200
     avg = (r1 + r2) / 2
     return max(800, min(3500, round(avg / 100) * 100))
 
 
-def _create_matched_room(db: Session, u1: User, u2: User, platform: str) -> Room:
+def _create_matched_room(db: Session, u1: User, u2: User, platform: str, problem_count: int) -> Room:
     """Create a QUICK_MATCH Room for two matched players and enter READY_CHECK immediately."""
     now = utcnow()
     if platform == "codeforces":
         mid = _rounded_cf_avg(db, u1, u2)
-        p_count, cf_cnt, lc_cnt = 1, 1, 0
+        p_count, cf_cnt, lc_cnt = problem_count, problem_count, 0
         cf_min, cf_max = max(800, mid - 100), min(3500, mid + 100)
-        lc_diffs = "[]"
+        lc_diffs = []
     elif platform == "leetcode":
-        p_count, cf_cnt, lc_cnt = 1, 0, 1
+        p_count, cf_cnt, lc_cnt = problem_count, 0, problem_count
         cf_min, cf_max = None, None
-        lc_diffs = '["Medium"]'
+        lc_diffs = ["Medium"] * problem_count
     else:
         mid = _rounded_cf_avg(db, u1, u2)
-        p_count, cf_cnt, lc_cnt = 2, 1, 1
+        p_count = problem_count
+        cf_cnt = 1 if problem_count == 2 else 2
+        lc_cnt = 1
         cf_min, cf_max = max(800, mid - 100), min(3500, mid + 100)
-        lc_diffs = '["Medium"]'
+        lc_diffs = ["Medium"]
 
     room = Room(
         code=room_engine.generate_room_code(db),
@@ -104,7 +107,7 @@ def _create_matched_room(db: Session, u1: User, u2: User, platform: str) -> Room
         lc_count=lc_cnt,
         cf_min_rating=cf_min,
         cf_max_rating=cf_max,
-        lc_difficulties_json=lc_diffs,
+        lc_difficulties_json=json.dumps(lc_diffs),
         include_tags_json="[]",
         exclude_tags_json="[]",
         duration_minutes=30,
@@ -127,7 +130,7 @@ def _create_matched_room(db: Session, u1: User, u2: User, platform: str) -> Room
                 user_id=uid,
                 kind="duel_ready",
                 title=f"Quick Match Found vs @{opp_name}!",
-                body=f"Room {room.code} • {platform.upper()} • Press Ready within 3 minutes.",
+                body=f"Room {room.code} • {platform.upper()} • {p_count} problem(s) • Press Ready within 3 minutes.",
                 link=f"/room/{room.code}",
             )
         )
@@ -142,6 +145,7 @@ def _find_best_candidate(db: Session, my_entry: MatchmakingQueue, now) -> Matchm
         db.query(MatchmakingQueue)
         .filter(
             MatchmakingQueue.platform == my_entry.platform,
+            MatchmakingQueue.problem_count == my_entry.problem_count,
             MatchmakingQueue.user_id != my_entry.user_id,
         )
         .all()
@@ -165,12 +169,17 @@ def _find_best_candidate(db: Session, my_entry: MatchmakingQueue, now) -> Matchm
     return eligible[0][1]
 
 
-def join_or_poll_queue(db: Session, user: User, platform: str | None = None, create_if_missing: bool = True) -> dict:
+def join_or_poll_queue(
+    db: Session,
+    user: User,
+    platform: str | None = None,
+    problem_count: int | None = None,
+    create_if_missing: bool = True,
+) -> dict:
     """Enter Quick Match queue or poll for a match; returns matched room_code or searching status."""
     room_engine.expire_stale_rooms(db)
     cleanup_stale_queue(db)
 
-    # Check if user was already matched by another player's poll just moments ago.
     existing_room = (
         db.query(Room)
         .join(RoomPlayer, RoomPlayer.room_id == Room.id)
@@ -195,6 +204,11 @@ def join_or_poll_queue(db: Session, user: User, platform: str | None = None, cre
             return {"status": "idle"}
         if not platform or platform not in ("codeforces", "leetcode", "mix"):
             raise RoomEngineError("Platform must be codeforces, leetcode, or mix.")
+        p_cnt = 1 if problem_count is None else problem_count
+        if p_cnt not in (1, 2, 3):
+            raise RoomEngineError("Quick Match problem count must be 1, 2, or 3.")
+        if platform == "mix" and p_cnt < 2:
+            raise RoomEngineError("Mix Quick Match requires 2 or 3 problems.")
         if room_engine.user_has_active_game(db, user.id):
             raise RoomEngineError("You are already in an active room or match.")
         room_engine.check_required_handles(user, platform)
@@ -202,6 +216,7 @@ def join_or_poll_queue(db: Session, user: User, platform: str | None = None, cre
         entry = MatchmakingQueue(
             user_id=user.id,
             platform=platform,
+            problem_count=p_cnt,
             duel_rating=user.duel_rating,
             joined_at=now,
             last_polled_at=now,
@@ -210,10 +225,17 @@ def join_or_poll_queue(db: Session, user: User, platform: str | None = None, cre
         db.commit()
         db.refresh(entry)
     else:
-        if platform and entry.platform != platform and create_if_missing:
-            room_engine.check_required_handles(user, platform)
-            entry.platform = platform
-            entry.joined_at = now
+        if create_if_missing and platform:
+            p_cnt = entry.problem_count if problem_count is None else problem_count
+            if p_cnt not in (1, 2, 3):
+                raise RoomEngineError("Quick Match problem count must be 1, 2, or 3.")
+            if platform == "mix" and p_cnt < 2:
+                raise RoomEngineError("Mix Quick Match requires 2 or 3 problems.")
+            if entry.platform != platform or entry.problem_count != p_cnt:
+                room_engine.check_required_handles(user, platform)
+                entry.platform = platform
+                entry.problem_count = p_cnt
+                entry.joined_at = now
         entry.last_polled_at = now
         entry.duel_rating = user.duel_rating
         db.commit()
@@ -222,19 +244,27 @@ def join_or_poll_queue(db: Session, user: User, platform: str | None = None, cre
     if candidate:
         opp = db.query(User).filter(User.id == candidate.user_id).first()
         if opp:
-            room = _create_matched_room(db, user, opp, entry.platform)
+            room = _create_matched_room(db, user, opp, entry.platform, entry.problem_count)
             db.query(MatchmakingQueue).filter(
                 or_(MatchmakingQueue.user_id == user.id, MatchmakingQueue.user_id == opp.id)
             ).delete(synchronize_session=False)
             db.commit()
             return {"status": "matched", "room_code": room.code}
 
-    queue_count = db.query(MatchmakingQueue).filter(MatchmakingQueue.platform == entry.platform).count()
+    queue_count = (
+        db.query(MatchmakingQueue)
+        .filter(
+            MatchmakingQueue.platform == entry.platform,
+            MatchmakingQueue.problem_count == entry.problem_count,
+        )
+        .count()
+    )
     elapsed_seconds = max(0, int((now - entry.joined_at).total_seconds()))
     win = current_rating_window(entry.joined_at, now)
     return {
         "status": "searching",
         "platform": entry.platform,
+        "problem_count": entry.problem_count,
         "elapsed_seconds": elapsed_seconds,
         "queue_count": queue_count,
         "rating_window": win,

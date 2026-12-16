@@ -431,6 +431,7 @@ class MatchmakingQueue(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)
     platform = Column(String(16), index=True, nullable=False)  # codeforces, leetcode, mix
+    problem_count = Column(Integer, default=1, nullable=False)  # 1, 2, or 3
     duel_rating = Column(Integer, nullable=False)
     joined_at = Column(DateTime, default=utcnow, nullable=False)
     last_polled_at = Column(DateTime, default=utcnow, nullable=False)
