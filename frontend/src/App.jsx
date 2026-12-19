@@ -1,10 +1,11 @@
-// Root React router configuration with protected routes for all authenticated pages.
+// Root React router configuration with protected routes, ToastProvider, and shared layout.
 
 import { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ToastProvider } from "./context/ToastContext";
 import AdminPage from "./pages/AdminPage";
 import ArenaPage from "./pages/ArenaPage";
 import DuelPage from "./pages/DuelPage";
@@ -24,13 +25,12 @@ const MockDevPage = import.meta.env.DEV ? lazy(() => import("./pages/MockDevPage
 
 function AppRoutes() {
   const { environment } = useAuth();
-  // Never register /dev/mock in production builds or when the backend runs in production.
   const showMockDevRoute = Boolean(import.meta.env.DEV && MockDevPage && environment !== "production");
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <Navbar />
-      <main>
+      <main className="flex-1">
         <Routes>
           {/* Public routes */}
           <Route path="/" element={<LandingPage />} />
@@ -120,6 +120,12 @@ function AppRoutes() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      <footer className="border-t border-slate-900 bg-slate-950/90 py-5 text-center text-xs text-slate-500">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4">
+          <span>DuelForces — Quick Match • Duel Room • Battle Room • Solo Practice</span>
+          <span>All timestamps shown in IST</span>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -127,9 +133,11 @@ function AppRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
+      <ToastProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </ToastProvider>
     </AuthProvider>
   );
 }

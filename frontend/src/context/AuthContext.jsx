@@ -1,4 +1,4 @@
-// Global authentication context: loads /api/auth/me and tracks server cold-start state.
+// Global authentication context: loads /api/auth/me and tracks requests taking over 5 seconds.
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api, subscribeSlowRequest } from "../api/client";
@@ -8,12 +8,12 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [slowWakeup, setSlowWakeup] = useState(false);
+  const [slowRequest, setSlowRequest] = useState(false);
   const [mockMode, setMockMode] = useState(false);
   const [environment, setEnvironment] = useState("development");
 
   useEffect(() => {
-    return subscribeSlowRequest(setSlowWakeup);
+    return subscribeSlowRequest(setSlowRequest);
   }, []);
 
   const refreshMe = useCallback(async () => {
@@ -54,7 +54,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, slowWakeup, mockMode, environment, refreshMe, logout }}>
+    <AuthContext.Provider value={{ user, setUser, loading, slowRequest, mockMode, environment, refreshMe, logout }}>
       {children}
     </AuthContext.Provider>
   );

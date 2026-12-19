@@ -1,12 +1,36 @@
-// Room Lobby + Live Match + Standings page (/room/:code) supporting Duel Room, Battle Room, and Quick Match.
+// Room Lobby + Live Match + Solo Practice + Standings page (/room/:code).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Award,
+  Check,
+  Clock,
+  Copy,
+  ExternalLink,
+  Flag,
+  Link2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  StopCircle,
+  Trophy,
+  UserMinus,
+  Users,
+} from "lucide-react";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
 import MatchOverModal from "../components/MatchOverModal";
 import RoomForm from "../components/RoomForm";
+import Badge from "../components/ui/Badge";
+import Button, { buttonClass } from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import { ProfileSkeleton } from "../components/ui/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatIST, parseUtcDate } from "../utils/time";
 
 function formatMmSs(totalSeconds) {
@@ -21,13 +45,13 @@ export default function RoomPage() {
   const { code } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [room, setRoom] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionErr, setActionErr] = useState("");
   const [missingPlatform, setMissingPlatform] = useState(null);
-  const [copiedMsg, setCopiedMsg] = useState("");
   const [editingSettings, setEditingSettings] = useState(false);
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
@@ -67,31 +91,34 @@ export default function RoomPage() {
     });
   }, []);
 
-  const loadRoom = useCallback(async (useDelta = false) => {
-    try {
-      const cur = roomStateRef.current;
-      let path = `/api/rooms/${code}`;
-      if (useDelta && cur?.version) {
-        const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
-        path = `${path}?${params.toString()}`;
-      }
-      const data = await api.get(path);
-      if (data?.unchanged) {
+  const loadRoom = useCallback(
+    async (useDelta = false) => {
+      try {
+        const cur = roomStateRef.current;
+        let path = `/api/rooms/${code}`;
+        if (useDelta && cur?.version) {
+          const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
+          path = `${path}?${params.toString()}`;
+        }
+        const data = await api.get(path);
+        if (data?.unchanged) {
+          setError("");
+          return;
+        }
+        if (data?.delta) {
+          mergeRoomDelta(data);
+        } else {
+          setRoom(data);
+        }
         setError("");
-        return;
+      } catch (err) {
+        setError(err.message || "Room not found.");
+      } finally {
+        setLoading(false);
       }
-      if (data?.delta) {
-        mergeRoomDelta(data);
-      } else {
-        setRoom(data);
-      }
-      setError("");
-    } catch (err) {
-      setError(err.message || "Room not found.");
-    } finally {
-      setLoading(false);
-    }
-  }, [code, mergeRoomDelta]);
+    },
+    [code, mergeRoomDelta]
+  );
 
   const refreshPlayer = useCallback(
     async (username) => {
@@ -146,7 +173,7 @@ export default function RoomPage() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [user, refreshPlayer]);
 
-  // Show the Match Over popup once per player per game when FINISHED (Solo Practice uses its inline summary card).
+  // Show Match Over popup once per participant for multiplayer games (Solo uses inline result screen).
   useEffect(() => {
     if (!room || room.status !== "FINISHED" || room.mode === "SOLO" || !user?.id) return;
     const isMine = room.players?.some((p) => p.user.id === user.id);
@@ -190,23 +217,23 @@ export default function RoomPage() {
   const copyText = async (text, label) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedMsg(`${label} copied!`);
-      setTimeout(() => setCopiedMsg(""), 2000);
+      toast.success(`${label} copied to clipboard.`);
     } catch {
-      setCopiedMsg(text);
+      toast.info(`${label}: ${text}`);
     }
   };
 
   if (loading) {
-    return <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm text-slate-400">Loading room...</div>;
+    return <ProfileSkeleton />;
   }
 
   if (error || !room) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-sm text-red-300">
-          {error || "Room not found."}
-        </div>
+        <Card variant="danger" className="flex items-center gap-3 text-sm text-red-300">
+          <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{error || "Room not found."}</span>
+        </Card>
       </div>
     );
   }
@@ -271,9 +298,10 @@ export default function RoomPage() {
     try {
       const nextRoom = await api.post(`/api/rooms/${room.code}/rematch`);
       setShowResultModal(false);
+      toast.success(isSolo ? "New practice set ready!" : "Rematch created!");
       navigate(`/room/${nextRoom.code}`);
     } catch (err) {
-      setRematchErr(err.message || "Could not send rematch.");
+      setRematchErr(err.message || "Could not start rematch.");
     } finally {
       setRematchBusy(false);
     }
@@ -311,9 +339,11 @@ export default function RoomPage() {
         }}
         onViewScoreboard={() => setShowResultModal(false)}
       />
+
       {actionErr && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
-          {actionErr}{" "}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionErr}</span>
           {missingPlatform && user && (
             <Link to={`/u/${user.username}`} className="font-semibold text-sky-300 underline">
               Verify now →
@@ -323,57 +353,50 @@ export default function RoomPage() {
       )}
 
       {room.platform_error && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
-          {room.platform_error} — retrying automatically on next check.
+        <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{room.platform_error} — retrying automatically on next check.</span>
         </div>
       )}
 
-      {/* Room Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded bg-sky-500/15 px-2.5 py-1 font-semibold uppercase text-sky-400">
+      {/* Room Header & Focused Match Timer */}
+      <Card padding="md" className="flex flex-wrap items-center justify-between gap-4 border-sky-500/25">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="sky" className="uppercase">
               {isSolo ? "SOLO PRACTICE" : room.mode.replace("_", " ")}
-            </span>
-            <span className="rounded bg-slate-800 px-2.5 py-1 uppercase text-slate-300">{room.platform}</span>
-            <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
+            </Badge>
+            <Badge tone="neutral" className="uppercase">
+              {room.platform}
+            </Badge>
+            <Badge tone="neutral">
               {room.is_rated ? "Rated" : "Unrated"} • {room.no_time_limit ? "No time limit" : `${room.duration_minutes}m`}
-            </span>
-            {!isSolo && (
-              <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
-                {room.is_public ? "Public" : "Private"}
-              </span>
-            )}
-            {!myPlayer && room.status === "LIVE" && (
-              <span className="rounded bg-amber-500/20 px-2.5 py-1 text-amber-300">Spectating</span>
-            )}
+            </Badge>
+            {!isSolo && <Badge tone="neutral">{room.is_public ? "Public" : "Private"}</Badge>}
+            {!myPlayer && room.status === "LIVE" && <Badge tone="attempted">Spectating</Badge>}
           </div>
+
           {!isSolo && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="rounded-xl border border-sky-500/40 bg-slate-950 px-4 py-1.5 font-mono text-2xl font-bold tracking-widest text-sky-400">
                 {room.code}
               </span>
-              <button
-                type="button"
-                onClick={() => copyText(room.code, "Code")}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-              >
+              <Button variant="secondary" size="sm" onClick={() => copyText(room.code, "Room code")}>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 Copy Code
-              </button>
-              <button
-                type="button"
-                onClick={() => copyText(shareUrl, "Link")}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-              >
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => copyText(shareUrl, "Invite link")}>
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Copy Link
-              </button>
-              {copiedMsg && <span className="text-xs text-sky-400">{copiedMsg}</span>}
+              </Button>
             </div>
           )}
         </div>
 
-        <div className="text-right">
-          <div className="rounded-md border border-slate-700 bg-slate-950 px-3.5 py-1.5 font-mono text-sm font-bold text-white">
+        {/* Highlighted Timer Box */}
+        <div className="flex items-center gap-2.5 rounded-2xl border border-sky-500/40 bg-slate-950 px-4 py-2.5 shadow-inner">
+          <Clock className="h-5 w-5 text-sky-400" aria-hidden="true" />
+          <span className="font-mono text-base font-bold tabular-nums text-white sm:text-lg">
             {room.status === "LIVE"
               ? room.no_time_limit
                 ? `Elapsed: ${formatMmSs(elapsedSeconds)}`
@@ -387,9 +410,9 @@ export default function RoomPage() {
               : room.status === "WAITING"
               ? `Lobby (${room.players.length}/${room.max_players}) • ${formatMmSs(secondsLeft)}`
               : matchOverLabel}
-          </div>
+          </span>
         </div>
-      </div>
+      </Card>
 
       {/* WAITING LOBBY */}
       {room.status === "WAITING" && (
@@ -400,6 +423,7 @@ export default function RoomPage() {
               onSuccess={(updated) => {
                 setRoom(updated);
                 setEditingSettings(false);
+                toast.success("Room settings updated.");
               }}
               onCancel={() => setEditingSettings(false)}
             />
@@ -407,9 +431,10 @@ export default function RoomPage() {
 
           <div className="grid gap-6 md:grid-cols-2">
             {/* Players list */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
+            <Card className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-white">
+                <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                  <Users className="h-5 w-5 text-sky-400" aria-hidden="true" />
                   Players ({room.players.length}/{room.max_players})
                 </h2>
                 <span className="text-xs text-slate-400">Need {minNeeded}+ to start</span>
@@ -432,93 +457,112 @@ export default function RoomPage() {
                       </div>
                     </div>
                     {isHost && !p.is_host && (
-                      <button
+                      <Button
+                        variant="dangerOutline"
+                        size="xs"
                         disabled={busy}
                         onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/kick/${p.user.username}`))}
-                        className="rounded border border-red-500/40 px-2.5 py-1 text-xs text-red-300 hover:bg-red-500/10"
                       >
+                        <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
                         Kick
-                      </button>
+                      </Button>
                     )}
                   </div>
                 ))}
               </div>
-            </div>
+            </Card>
 
             {/* Settings summary + controls */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
-              <h2 className="text-lg font-semibold text-white">Match Settings</h2>
-              <div className="grid grid-cols-2 gap-2.5 text-xs text-slate-300">
-                <div>Platform: <strong className="text-white uppercase">{room.platform}</strong></div>
-                <div>Problems: <strong className="text-white">{room.problem_count}</strong></div>
-                <div>Duration: <strong className="text-white">{room.duration_minutes} mins</strong></div>
-                <div>Mode: <strong className="text-white">{room.is_rated ? "Rated" : "Unrated"}</strong></div>
+            <Card className="space-y-4">
+              <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                <Settings2 className="h-5 w-5 text-sky-400" aria-hidden="true" />
+                Match Settings
+              </h2>
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-300">
+                <div>
+                  Platform: <strong className="uppercase text-white">{room.platform}</strong>
+                </div>
+                <div>
+                  Problems: <strong className="text-white">{room.problem_count}</strong>
+                </div>
+                <div>
+                  Duration: <strong className="text-white">{room.duration_minutes} mins</strong>
+                </div>
+                <div>
+                  Mode: <strong className="text-white">{room.is_rated ? "Rated" : "Unrated"}</strong>
+                </div>
                 {room.cf_count > 0 && (
-                  <div>CF Rating: <strong className="text-white">{room.cf_min_rating}–{room.cf_max_rating}</strong></div>
+                  <div>
+                    CF Rating:{" "}
+                    <strong className="text-white">
+                      {room.cf_min_rating}–{room.cf_max_rating}
+                    </strong>
+                  </div>
                 )}
                 {room.lc_count > 0 && (
-                  <div>LC Diffs: <strong className="text-white">{room.lc_difficulties.join(", ")}</strong></div>
+                  <div>
+                    LC Diffs: <strong className="text-white">{room.lc_difficulties.join(", ")}</strong>
+                  </div>
                 )}
-                <div>Include Tags: <strong className="text-white">{room.include_tags.join(", ") || "Any"}</strong></div>
-                <div>Exclude Tags: <strong className="text-white">{room.exclude_tags.join(", ") || "None"}</strong></div>
+                <div>
+                  Include Tags: <strong className="text-white">{room.include_tags.join(", ") || "Any"}</strong>
+                </div>
+                <div>
+                  Exclude Tags: <strong className="text-white">{room.exclude_tags.join(", ") || "None"}</strong>
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 pt-3">
+              <div className="flex flex-wrap gap-2.5 pt-2">
                 {!myPlayer ? (
-                  <button
-                    disabled={busy}
-                    onClick={() => runAction(() => api.post("/api/rooms/join", { code: room.code }))}
-                    className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-                  >
+                  <Button variant="primary" disabled={busy} onClick={() => runAction(() => api.post("/api/rooms/join", { code: room.code }))}>
                     Join Room
-                  </button>
+                  </Button>
                 ) : (
                   <>
                     {isHost && (
                       <>
-                        <button
+                        <Button
+                          variant="primary"
                           disabled={busy || room.players.length < minNeeded}
                           onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/start`))}
-                          className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
                         >
+                          <Play className="h-4 w-4" aria-hidden="true" />
                           {busy ? "Selecting Problems..." : "Start Match"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingSettings((e) => !e)}
-                          className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-200 hover:border-sky-400"
-                        >
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => setEditingSettings((e) => !e)}>
+                          <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                           {editingSettings ? "Hide Settings" : "Change Settings"}
-                        </button>
+                        </Button>
                       </>
                     )}
-                    <button
+                    <Button
+                      variant="dangerOutline"
+                      size="sm"
                       disabled={busy}
                       onClick={async () => {
                         const updated = await runAction(() => api.post(`/api/rooms/${room.code}/leave`));
                         if (updated) navigate("/arena");
                       }}
-                      className="rounded-lg border border-red-500/40 px-4 py-2 text-xs text-red-300 hover:bg-red-500/10"
                     >
                       Leave Room
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>
-            </div>
+            </Card>
           </div>
         </div>
       )}
 
-      {/* READY CHECK */}
+      {/* READY CHECK / SOLO PREVIEW */}
       {room.status === "READY_CHECK" && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-6 space-y-4">
+        <Card variant="accent" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-bold text-sky-300">
                 {isSolo ? "Solo Practice — Review Problems" : "Ready Check — Review Problems"}
               </h2>
-              <p className="text-xs text-slate-300">
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
                 {isSolo
                   ? `Re-roll up to ${maxRerolls} problems (Codeforces or LeetCode), then click Start to begin your timer.`
                   : `Starts when everyone clicks Ready. Unready players are removed in ${formatMmSs(secondsLeft)}.`}
@@ -526,23 +570,36 @@ export default function RoomPage() {
             </div>
             {myPlayer && (
               <div className="flex gap-2">
-                <button
+                <Button
+                  variant="primary"
                   disabled={busy || myPlayer.is_ready}
                   onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/ready`))}
-                  className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
                 >
-                  {isSolo ? "Start" : myPlayer.is_ready ? "Ready ✓" : "I'm Ready"}
-                </button>
-                <button
+                  {isSolo ? (
+                    <>
+                      <Play className="h-4 w-4" aria-hidden="true" />
+                      Start
+                    </>
+                  ) : myPlayer.is_ready ? (
+                    <>
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      Ready
+                    </>
+                  ) : (
+                    "I'm Ready"
+                  )}
+                </Button>
+                <Button
+                  variant="dangerOutline"
+                  size="sm"
                   disabled={busy}
                   onClick={async () => {
                     const u = await runAction(() => api.post(`/api/rooms/${room.code}/leave`));
                     if (u) navigate("/arena");
                   }}
-                  className="rounded-lg border border-red-500/40 px-3 py-2 text-xs text-red-300"
                 >
                   {isSolo ? "Cancel" : "Leave"}
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -550,56 +607,49 @@ export default function RoomPage() {
           {!isSolo && (
             <div className="flex flex-wrap gap-2 text-xs">
               {room.players.map((p) => (
-                <span
-                  key={p.user.id}
-                  className={`rounded-md border px-2.5 py-1 ${
-                    p.is_ready ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-300"
-                  }`}
-                >
-                  @{p.user.username}: {p.is_ready ? "Ready ✓" : "Waiting"}
-                </span>
+                <Badge key={p.user.id} tone={p.is_ready ? "solved" : "neutral"}>
+                  @{p.user.username}: {p.is_ready ? "Ready" : "Waiting"}
+                </Badge>
               ))}
             </div>
           )}
-        </div>
+        </Card>
       )}
 
       {/* BATTLE ROOM FINISHED-PLAYER BANNER */}
       {room.status === "LIVE" && room.mode === "BATTLE" && myPlayer && !myPlayer.gave_up && myPlayer.total_solved >= room.problem_count && (
-        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-200">
-          <p className="font-semibold text-emerald-300">
-            You finished! Waiting for others...
-          </p>
+        <Card variant="success" padding="sm" className="text-sm text-emerald-200">
+          <p className="font-semibold text-emerald-300">You finished! Waiting for others...</p>
           <p className="mt-0.5 text-xs text-slate-300">
             Current rank: #{myLiveRank} of {room.players.length} • Solve time: {formatMmSs(myPlayer.total_solve_seconds)}
           </p>
-        </div>
+        </Card>
       )}
 
       {/* SPECTATOR RESULT BANNER */}
       {room.status === "FINISHED" && !myPlayer && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-center text-sm font-semibold text-sky-200">
+        <Card variant="accent" padding="sm" className="text-center text-sm font-semibold text-sky-200">
           {isDraw
             ? "The duel ended in a draw!"
             : soloWinner
             ? `@${soloWinner.user.username} won the ${room.mode === "BATTLE" ? "battle" : "duel"}!`
             : "Match over!"}
-        </div>
+        </Card>
       )}
 
       {/* FINALIZING RESULTS QUEUE STATE */}
       {room.status === "FINALIZING" && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
+        <Card variant="accent" padding="sm" className="text-sm text-sky-200">
           <p className="font-semibold text-sky-300">Finalizing results...</p>
           <p className="mt-1 text-xs text-slate-300">
-            Running one final verification for every player. Results still use exact submission timestamps.
+            Running final verification for every player. Results still use exact submission timestamps.
           </p>
-        </div>
+        </Card>
       )}
 
       {/* FINISHED PODIUM & RESULT */}
       {(room.status === "FINISHED" || room.status === "CANCELLED") && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
+        <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold text-white">
@@ -625,22 +675,14 @@ export default function RoomPage() {
             {isSolo && (
               <div className="flex flex-wrap gap-2">
                 {myPlayer && (
-                  <button
-                    type="button"
-                    disabled={rematchBusy}
-                    onClick={handleRoomRematch}
-                    className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                  >
+                  <Button variant="primary" size="sm" disabled={rematchBusy} onClick={handleRoomRematch}>
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     {rematchBusy ? "Preparing..." : "Practice Again"}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => navigate("/arena")}
-                  className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:border-sky-400"
-                >
+                <Button variant="secondary" size="sm" onClick={() => navigate("/arena")}>
                   Back to Arena
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -650,12 +692,10 @@ export default function RoomPage() {
           {isSolo && (room.new_personal_bests || []).length > 0 && (
             <div className="flex flex-wrap gap-2">
               {room.new_personal_bests.map((pb, idx) => (
-                <span
-                  key={`${pb.platform}-${pb.bucket}-${idx}`}
-                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200"
-                >
-                  🏆 {pb.message} ({formatMmSs(pb.solve_seconds)})
-                </span>
+                <Badge key={`${pb.platform}-${pb.bucket}-${idx}`} tone="gold" className="px-3 py-1">
+                  <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                  {pb.message} ({formatMmSs(pb.solve_seconds)})
+                </Badge>
               ))}
             </div>
           )}
@@ -665,7 +705,7 @@ export default function RoomPage() {
               {podium.map((p, idx) => (
                 <div
                   key={p.user.id}
-                  className={`rounded-xl border p-4 text-center ${
+                  className={`rounded-2xl border p-4 text-center ${
                     idx === 0
                       ? "border-amber-400/50 bg-amber-500/10"
                       : idx === 1
@@ -689,18 +729,19 @@ export default function RoomPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-sky-400">New Badges Earned:</span>
               {Array.from(new Map(room.new_badges.map((b) => [b.slug, b])).values()).map((b) => (
-                <span key={b.slug} className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs text-sky-300">
+                <Badge key={b.slug} tone="sky">
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
                   {b.name}
-                </span>
+                </Badge>
               ))}
             </div>
           )}
-        </div>
+        </Card>
       )}
 
-      {/* MINI-ICPC LIVE SCOREBOARD & STANDINGS (LIVE, FINALIZING, or FINISHED) */}
+      {/* MINI-ICPC LIVE SCOREBOARD & STANDINGS */}
       {(room.status === "LIVE" || room.status === "FINALIZING" || room.status === "FINISHED") && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+        <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">
               {room.status === "LIVE"
@@ -713,65 +754,73 @@ export default function RoomPage() {
                 ? "Problem Breakdown"
                 : "Final Scoreboard"}
             </h2>
-            {room.status === "LIVE" && (
-              <div className="flex gap-2">
-                {myPlayer && !myPlayer.gave_up && (
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      const prompt = isSolo
-                        ? "End this practice session early? Unsolved problems will be saved to your Upsolve List."
-                        : "Give up this match?";
-                      if (window.confirm(prompt)) {
-                        runAction(() => api.post(`/api/rooms/${room.code}/give-up`));
-                      }
-                    }}
-                    className={`rounded-lg border px-3 py-1.5 text-xs ${
-                      isSolo
-                        ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
-                        : "border-red-500/40 text-red-300 hover:bg-red-500/10"
-                    }`}
-                  >
-                    {isSolo ? "End Practice" : "Give Up"}
-                  </button>
+            {room.status === "LIVE" && myPlayer && !myPlayer.gave_up && (
+              <Button
+                variant={isSolo ? "secondary" : "dangerOutline"}
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  const prompt = isSolo
+                    ? "End this practice session early? Unsolved problems will be saved to your Upsolve List."
+                    : "Give up this match?";
+                  if (window.confirm(prompt)) {
+                    runAction(() => api.post(`/api/rooms/${room.code}/give-up`));
+                  }
+                }}
+              >
+                {isSolo ? (
+                  <>
+                    <StopCircle className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    End Practice
+                  </>
+                ) : (
+                  <>
+                    <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                    Give Up
+                  </>
                 )}
-              </div>
+              </Button>
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="max-h-[420px] overflow-auto rounded-xl border border-slate-800">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <thead className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="py-2 pr-3">#</th>
-                  <th className="py-2 pr-3">Player</th>
-                  <th className="py-2 pr-3">Solved</th>
-                  <th className="py-2 pr-3">Time</th>
+                  <th className="px-3 py-2.5">#</th>
+                  <th className="px-3 py-2.5">Player</th>
+                  <th className="px-3 py-2.5">Solved</th>
+                  <th className="px-3 py-2.5">Time</th>
                   {room.problems.map((prob, idx) => (
-                    <th key={prob.id} className="py-2 pr-3">
+                    <th key={prob.id} className="px-3 py-2.5">
                       P{idx + 1}
                     </th>
                   ))}
-                  {room.status === "FINISHED" && room.is_rated && <th className="py-2">Elo</th>}
+                  {room.status === "FINISHED" && room.is_rated && <th className="px-3 py-2.5">Elo</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {room.players.map((p, idx) => {
                   const delta =
                     p.rating_after !== null && p.rating_before !== null ? p.rating_after - p.rating_before : null;
+                  const isMe = p.user.id === user?.id;
+                  const coolingDown =
+                    refreshingPlayer === p.user.username.toLowerCase() ||
+                    (playerCooldowns[p.user.username.toLowerCase()] || 0) > nowMs;
                   return (
-                    <tr key={p.user.id} className={p.user.id === user?.id ? "bg-sky-500/10" : ""}>
-                      <td className="py-2.5 pr-3 font-bold text-slate-300">
-                        {p.final_rank ?? idx + 1}
-                      </td>
-                      <td className="py-2.5 pr-3">
+                    <tr
+                      key={p.user.id}
+                      className={isMe ? "bg-sky-500/10" : "even:bg-slate-950/40"}
+                    >
+                      <td className="px-3 py-3 font-bold text-slate-300">{p.final_rank ?? idx + 1}</td>
+                      <td className="px-3 py-3">
                         <Link to={`/u/${p.user.username}`} className="font-semibold text-white hover:text-sky-400">
                           @{p.user.username}
                         </Link>
                         {p.gave_up && <span className="ml-1.5 text-[11px] text-red-400">(Gave up)</span>}
                       </td>
-                      <td className="py-2.5 pr-3 font-bold text-sky-400">
-                        <span>
+                      <td className="px-3 py-3 font-bold text-sky-400">
+                        <span className="tabular-nums">
                           {p.total_solved}/{room.problem_count}
                         </span>
                         {room.status === "LIVE" && !p.gave_up && (
@@ -779,42 +828,40 @@ export default function RoomPage() {
                             type="button"
                             title={`Refresh @${p.user.username} status`}
                             aria-label={`Refresh ${p.user.username}`}
-                            disabled={
-                              refreshingPlayer === p.user.username.toLowerCase() ||
-                              (playerCooldowns[p.user.username.toLowerCase()] || 0) > nowMs
-                            }
+                            disabled={coolingDown}
                             onClick={() => refreshPlayer(p.user.username)}
-                            className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                            className="ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition duration-150 hover:bg-slate-800 hover:text-sky-400 disabled:opacity-30"
                           >
-                            <span
-                              className={
-                                refreshingPlayer === p.user.username.toLowerCase() ? "inline-block animate-spin" : ""
-                              }
-                            >
-                              🔄
-                            </span>
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                refreshingPlayer === p.user.username.toLowerCase() ? "animate-spin" : ""
+                              }`}
+                              aria-hidden="true"
+                            />
                           </button>
                         )}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-slate-300">{formatMmSs(p.total_solve_seconds)}</td>
+                      <td className="px-3 py-3 font-mono tabular-nums text-slate-300">
+                        {formatMmSs(p.total_solve_seconds)}
+                      </td>
                       {room.problems.map((prob) => {
                         const cell = prob.statuses?.[String(p.user.id)] || { status: "not_tried" };
                         return (
-                          <td key={prob.id} className="py-2.5 pr-3 text-xs">
+                          <td key={prob.id} className="px-3 py-3 text-xs">
                             {cell.status === "solved" ? (
-                              <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">
+                              <Badge tone="solved" className="font-mono tabular-nums">
                                 {formatMmSs(cell.solve_seconds)}
-                              </span>
+                              </Badge>
                             ) : cell.status === "attempted" ? (
-                              <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">Try</span>
+                              <Badge tone="attempted">Attempted</Badge>
                             ) : (
-                              <span className="text-slate-600">—</span>
+                              <span className="text-slate-500">Not tried</span>
                             )}
                           </td>
                         );
                       })}
                       {room.status === "FINISHED" && room.is_rated && (
-                        <td className="py-2.5 text-xs">
+                        <td className="px-3 py-3 text-xs">
                           {p.rating_before} → <strong>{p.rating_after}</strong>{" "}
                           {delta !== null && (
                             <span className={delta >= 0 ? "text-emerald-400" : "text-red-400"}>
@@ -830,12 +877,12 @@ export default function RoomPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* PROBLEMS LIST (READY_CHECK, LIVE, FINISHED) */}
+      {/* PROBLEMS LIST */}
       {room.problems.length > 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+        <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">Problems</h2>
             {room.lc_count > 0 && (
@@ -844,31 +891,43 @@ export default function RoomPage() {
               </span>
             )}
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {room.problems.map((p, idx) => (
               <div
                 key={p.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-sm"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-sm transition duration-150 hover:border-slate-700"
               >
-                <div className="flex items-center gap-3">
-                  <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">P{idx + 1}</span>
-                  <a href={p.url} target="_blank" rel="noreferrer" className="font-medium text-sky-400 hover:underline">
-                    {p.title} ↗
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Badge tone="neutral" className="font-mono">
+                    P{idx + 1}
+                  </Badge>
+                  <a
+                    href={p.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 font-medium text-sky-400 hover:underline"
+                  >
+                    <span>{p.title}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </a>
-                  <span className="text-xs uppercase text-slate-400">{p.platform}</span>
-                  <span className="rounded bg-slate-900 px-2 py-0.5 text-xs text-slate-300">{p.difficulty_label}</span>
+                  <Badge tone="neutral" className="uppercase">
+                    {p.platform}
+                  </Badge>
+                  <Badge tone="sky">{p.difficulty_label}</Badge>
                 </div>
                 {room.status === "READY_CHECK" &&
                   myPlayer &&
                   myPlayer.rerolls_used < maxRerolls &&
                   (isSolo || p.platform === "leetcode") && (
-                    <button
+                    <Button
+                      variant="soft"
+                      size="xs"
                       disabled={busy}
                       onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/reroll`, { room_problem_id: p.id }))}
-                      className="rounded border border-sky-500/40 px-3 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
                     >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       Re-roll ({maxRerolls - myPlayer.rerolls_used} left)
-                    </button>
+                    </Button>
                   )}
               </div>
             ))}
@@ -878,7 +937,7 @@ export default function RoomPage() {
               Started: {formatIST(room.start_time)} • Ends: {formatIST(room.end_time)}
             </p>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

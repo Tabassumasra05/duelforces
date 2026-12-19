@@ -1,15 +1,24 @@
-// Admin moderation dashboard: list users, ban/unban, cancel duels, and inspect user reports.
+// Admin moderation dashboard: list users, ban/unban, cancel duels/rooms, and inspect user reports.
 
 import { useEffect, useState } from "react";
+import { AlertCircle, Flag, ShieldCheck, Users } from "lucide-react";
 import { api } from "../api/client";
+import Badge from "../components/ui/Badge";
+import Button from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import EmptyState from "../components/ui/EmptyState";
+import PageHeader from "../components/ui/PageHeader";
+import { TableSkeleton } from "../components/ui/Skeleton";
+import { useToast } from "../context/ToastContext";
 import { formatIST } from "../utils/time";
 
 export default function AdminPage() {
+  const toast = useToast();
   const [users, setUsers] = useState([]);
   const [reports, setReports] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [duelIdToCancel, setDuelIdToCancel] = useState("");
   const [roomCodeToCancel, setRoomCodeToCancel] = useState("");
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const loadData = async () => {
@@ -17,8 +26,11 @@ export default function AdminPage() {
       const [u, r] = await Promise.all([api.get("/api/admin/users"), api.get("/api/admin/reports")]);
       setUsers(u);
       setReports(r);
+      setError("");
     } catch (err) {
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -28,25 +40,25 @@ export default function AdminPage() {
 
   const toggleBan = async (userId) => {
     setError("");
-    setMessage("");
     try {
       const res = await api.post(`/api/admin/users/${userId}/ban`);
-      setMessage(res.message);
+      toast.success(res.message);
       await loadData();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   };
 
   const setReportStatus = async (reportId, statusValue) => {
     setError("");
-    setMessage("");
     try {
       await api.post(`/api/admin/reports/${reportId}/status?status_value=${statusValue}`);
-      setMessage(`Report #${reportId} marked ${statusValue}.`);
+      toast.success(`Report #${reportId} marked ${statusValue}.`);
       await loadData();
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -54,13 +66,13 @@ export default function AdminPage() {
     e.preventDefault();
     if (!duelIdToCancel) return;
     setError("");
-    setMessage("");
     try {
       const res = await api.post(`/api/admin/duels/${duelIdToCancel}/cancel`);
-      setMessage(res.message || "Duel cancelled.");
+      toast.success(res.message || "Duel cancelled.");
       setDuelIdToCancel("");
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -68,142 +80,140 @@ export default function AdminPage() {
     e.preventDefault();
     if (!roomCodeToCancel.trim()) return;
     setError("");
-    setMessage("");
     try {
       const res = await api.post(`/api/admin/rooms/${roomCodeToCancel.trim().toUpperCase()}/cancel`);
-      setMessage(res.message || "Room cancelled.");
+      toast.success(res.message || "Room cancelled.");
       setRoomCodeToCancel("");
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     }
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Admin Moderation Panel</h1>
-        <p className="text-sm text-slate-400">Manage registered students, ban abusers, cancel duels, and review reports.</p>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
+      <PageHeader
+        icon={ShieldCheck}
+        title="Admin Moderation Panel"
+        subtitle="Manage registered players, ban abusers, cancel duels or rooms, and review user reports."
+      />
 
-      {message && (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-300">
-          {message}
-        </div>
-      )}
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
-          {error}
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
       {/* Cancel duel or room */}
       <div className="grid gap-4 sm:grid-cols-2">
-        <form onSubmit={handleCancelDuel} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Cancel Duel by ID</label>
+        <Card as="form" onSubmit={handleCancelDuel} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[160px]">
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Cancel Duel by ID</label>
             <input
               type="number"
               min="1"
               value={duelIdToCancel}
               onChange={(e) => setDuelIdToCancel(e.target.value)}
               placeholder="Duel ID (e.g. 42)"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
-          <button
-            type="submit"
-            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
-          >
+          <Button type="submit" variant="danger">
             Cancel Duel
-          </button>
-        </form>
-        <form onSubmit={handleCancelRoom} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Cancel Room by Code</label>
+          </Button>
+        </Card>
+        <Card as="form" onSubmit={handleCancelRoom} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[160px]">
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Cancel Room by Code</label>
             <input
               type="text"
               maxLength={8}
               value={roomCodeToCancel}
               onChange={(e) => setRoomCodeToCancel(e.target.value.toUpperCase())}
               placeholder="Room Code (e.g. K7M2XP)"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-sm uppercase text-slate-100 focus:border-sky-400 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm uppercase text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
-          <button
-            type="submit"
-            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500"
-          >
+          <Button type="submit" variant="danger">
             Cancel Room
-          </button>
-        </form>
+          </Button>
+        </Card>
       </div>
 
       {/* Users table */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="mb-4 text-lg font-semibold text-white">Students ({users.length})</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr>
-                <th className="py-2 pr-4">User</th>
-                <th className="py-2 pr-4">Email</th>
-                <th className="py-2 pr-4">Institute / Country</th>
-                <th className="py-2 pr-4">Status</th>
-                <th className="py-2">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-2.5 pr-4">
-                    <div className="font-medium text-white">{u.full_name}</div>
-                    <div className="text-xs text-slate-400">@{u.username}</div>
-                  </td>
-                  <td className="py-2.5 pr-4 text-slate-300">{u.email}</td>
-                  <td className="py-2.5 pr-4 text-slate-300">
-                    {u.institute || "—"} {u.country ? `(${u.country})` : ""}
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    {u.is_banned ? (
-                      <span className="rounded bg-red-500/20 px-2 py-0.5 text-xs text-red-300">Banned</span>
-                    ) : u.is_verified ? (
-                      <span className="rounded bg-sky-500/20 px-2 py-0.5 text-xs text-sky-300">Active</span>
-                    ) : (
-                      <span className="rounded bg-slate-700 px-2 py-0.5 text-xs text-slate-300">Unverified</span>
-                    )}
-                  </td>
-                  <td className="py-2.5">
-                    {!u.is_admin && (
-                      <button
-                        onClick={() => toggleBan(u.id)}
-                        className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                          u.is_banned
-                            ? "bg-slate-700 text-white hover:bg-slate-600"
-                            : "bg-red-600/80 text-white hover:bg-red-500"
-                        }`}
-                      >
-                        {u.is_banned ? "Unban" : "Ban"}
-                      </button>
-                    )}
-                  </td>
+      <Card className="space-y-4">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+          <Users className="h-5 w-5 text-sky-400" aria-hidden="true" />
+          Players ({users.length})
+        </h2>
+        {loading ? (
+          <TableSkeleton rows={5} />
+        ) : (
+          <div className="max-h-[420px] overflow-auto rounded-xl border border-slate-800">
+            <table className="w-full text-left text-sm">
+              <thead className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="px-4 py-2.5">User</th>
+                  <th className="px-4 py-2.5">Email</th>
+                  <th className="px-4 py-2.5">Institute / Country</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {users.map((u) => (
+                  <tr key={u.id} className="even:bg-slate-950/40">
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-white">{u.full_name}</div>
+                      <div className="text-xs text-slate-400">@{u.username}</div>
+                    </td>
+                    <td className="px-4 py-3 text-slate-300">{u.email}</td>
+                    <td className="px-4 py-3 text-slate-300">
+                      {u.institute || "—"} {u.country ? `(${u.country})` : ""}
+                    </td>
+                    <td className="px-4 py-3">
+                      {u.is_banned ? (
+                        <Badge tone="danger">Banned</Badge>
+                      ) : u.is_verified ? (
+                        <Badge tone="solved">Active</Badge>
+                      ) : (
+                        <Badge tone="neutral">Unverified</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {!u.is_admin && (
+                        <Button
+                          variant={u.is_banned ? "secondary" : "danger"}
+                          size="xs"
+                          onClick={() => toggleBan(u.id)}
+                        >
+                          {u.is_banned ? "Unban" : "Ban"}
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
 
       {/* Reports */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="mb-4 text-lg font-semibold text-white">User Reports ({reports.length})</h2>
+      <Card className="space-y-4">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+          <Flag className="h-5 w-5 text-sky-400" aria-hidden="true" />
+          User Reports ({reports.length})
+        </h2>
         {reports.length === 0 ? (
-          <p className="text-sm text-slate-400">No reports submitted yet.</p>
+          <EmptyState icon={Flag} title="No reports submitted yet" description="Player moderation reports will appear here." />
         ) : (
           <div className="space-y-3">
             {reports.map((r) => (
               <div
                 key={r.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4"
               >
                 <div>
                   <div className="text-sm text-white">
@@ -216,24 +226,18 @@ export default function AdminPage() {
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <button
-                    onClick={() => setReportStatus(r.id, "reviewed")}
-                    className="rounded border border-sky-500/40 px-2.5 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
-                  >
+                  <Button variant="soft" size="xs" onClick={() => setReportStatus(r.id, "reviewed")}>
                     Mark Reviewed
-                  </button>
-                  <button
-                    onClick={() => setReportStatus(r.id, "dismissed")}
-                    className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
-                  >
+                  </Button>
+                  <Button variant="secondary" size="xs" onClick={() => setReportStatus(r.id, "dismissed")}>
                     Dismiss
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
           </div>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

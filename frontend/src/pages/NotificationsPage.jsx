@@ -2,10 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowRight, Bell, Check, CheckCheck } from "lucide-react";
 import { api } from "../api/client";
+import Button, { buttonClass } from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import EmptyState from "../components/ui/EmptyState";
+import PageHeader from "../components/ui/PageHeader";
+import { CardsSkeleton } from "../components/ui/Skeleton";
+import { useToast } from "../context/ToastContext";
 import { formatIST } from "../utils/time";
 
 export default function NotificationsPage() {
+  const toast = useToast();
   const [data, setData] = useState({ unread_count: 0, items: [] });
   const [loading, setLoading] = useState(true);
 
@@ -24,6 +32,7 @@ export default function NotificationsPage() {
 
   const markAllRead = async () => {
     await api.post("/api/notifications/read-all");
+    toast.success("All notifications marked as read.");
     await load();
   };
 
@@ -34,38 +43,47 @@ export default function NotificationsPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Notifications</h1>
-          <p className="text-xs text-slate-400">{data.unread_count} unread notification(s)</p>
-        </div>
-        {data.unread_count > 0 && (
-          <button
-            onClick={markAllRead}
-            className="rounded-lg border border-sky-500/40 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/15"
-          >
-            Mark All Read
-          </button>
-        )}
-      </div>
+      <PageHeader
+        icon={Bell}
+        title="Notifications"
+        subtitle={`${data.unread_count} unread alert(s)`}
+        actions={
+          data.unread_count > 0 && (
+            <Button variant="soft" size="sm" onClick={markAllRead}>
+              <CheckCheck className="h-4 w-4" aria-hidden="true" />
+              Mark All Read
+            </Button>
+          )
+        }
+      />
 
       {loading ? (
-        <p className="text-sm text-slate-400">Loading notifications...</p>
+        <CardsSkeleton count={4} cols="grid-cols-1" />
       ) : data.items.length === 0 ? (
-        <p className="text-sm text-slate-400">No notifications yet.</p>
+        <EmptyState
+          icon={Bell}
+          title="You're all caught up"
+          description="Duel invites, match results, and unlocked badges appear here."
+          action={
+            <Link to="/arena" className={buttonClass("soft", "sm")}>
+              Go to Arena
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          }
+        />
       ) : (
         <div className="space-y-3">
           {data.items.map((n) => (
-            <div
+            <Card
               key={n.id}
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
-                n.is_read ? "border-slate-800 bg-slate-900/40" : "border-sky-500/40 bg-sky-500/10"
-              }`}
+              variant={n.is_read ? "default" : "accent"}
+              padding="sm"
+              className="flex flex-wrap items-center justify-between gap-3"
             >
-              <div>
+              <div className="space-y-0.5">
                 <p className="text-sm font-semibold text-white">{n.title}</p>
-                <p className="text-xs text-slate-300">{n.body}</p>
-                <p className="mt-1 text-[11px] text-slate-500">{formatIST(n.created_at)}</p>
+                <p className="text-xs leading-relaxed text-slate-300">{n.body}</p>
+                <p className="pt-0.5 text-[11px] text-slate-500">{formatIST(n.created_at)}</p>
               </div>
               <div className="flex gap-2">
                 {n.link && (
@@ -74,21 +92,20 @@ export default function NotificationsPage() {
                     onClick={() => {
                       if (!n.is_read) markOneRead(n.id);
                     }}
-                    className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                    className={buttonClass("primary", "xs")}
                   >
                     Open
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
                   </Link>
                 )}
                 {!n.is_read && (
-                  <button
-                    onClick={() => markOneRead(n.id)}
-                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
-                  >
+                  <Button variant="secondary" size="xs" onClick={() => markOneRead(n.id)}>
+                    <Check className="h-3 w-3" aria-hidden="true" />
                     Mark Read
-                  </button>
+                  </Button>
                 )}
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}

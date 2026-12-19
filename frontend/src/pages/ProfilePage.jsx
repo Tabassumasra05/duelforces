@@ -1,12 +1,33 @@
-// Public student profile page (/u/:username): avatar, CF verification & stats, duel stats, H2H, badges.
+// Public profile page (/u/:username): avatar, handle verification, CF & LC stats, duel history, badges, and Solo Practice.
 
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Award,
+  Code2,
+  ExternalLink,
+  Flag,
+  Flame,
+  RefreshCw,
+  Swords,
+  Target,
+  Trash2,
+  Trophy,
+  Upload,
+} from "lucide-react";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
 import RatingGraph from "../components/RatingGraph";
 import RoomForm from "../components/RoomForm";
+import Badge from "../components/ui/Badge";
+import Button, { buttonClass } from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import EmptyState from "../components/ui/EmptyState";
+import { ProfileSkeleton } from "../components/ui/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatIST } from "../utils/time";
 
 function getCfRankColor(rank) {
@@ -23,13 +44,12 @@ function getCfRankColor(rank) {
 export default function ProfilePage() {
   const { username } = useParams();
   const navigate = useNavigate();
-  const { user: viewerUser, refreshMe } = useAuth();
+  const { refreshMe } = useAuth();
+  const toast = useToast();
 
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [actionMsg, setActionMsg] = useState("");
-  const [actionErr, setActionErr] = useState("");
   const [avatarBust, setAvatarBust] = useState(0);
 
   // Codeforces verification state
@@ -71,10 +91,8 @@ export default function ProfilePage() {
   const handleAvatarUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setActionErr("");
-    setActionMsg("");
     if (file.size > 1024 * 1024) {
-      setActionErr("Image must be 1 MB or smaller.");
+      toast.error("Image must be 1 MB or smaller.");
       return;
     }
     const form = new FormData();
@@ -84,54 +102,48 @@ export default function ProfilePage() {
       setAvatarBust((b) => b + 1);
       await loadProfile();
       await refreshMe();
-      setActionMsg("Profile picture updated.");
+      toast.success("Profile picture updated.");
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleAvatarRemove = async () => {
-    setActionErr("");
-    setActionMsg("");
     try {
       await api.del("/api/users/me/avatar");
       setAvatarBust((b) => b + 1);
       await loadProfile();
       await refreshMe();
-      setActionMsg("Reverted to Codeforces avatar / initials.");
+      toast.info("Reverted to Codeforces avatar / initials.");
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleStartCfVerify = async (e) => {
     e.preventDefault();
-    setActionErr("");
-    setActionMsg("");
     setCfBusy(true);
     try {
       const res = await api.post("/api/codeforces/verify/start", { handle: cfInput });
       setCfChallenge(res);
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     } finally {
       setCfBusy(false);
     }
   };
 
   const handleCheckCfVerify = async () => {
-    setActionErr("");
-    setActionMsg("");
     setCfBusy(true);
     try {
       const res = await api.post("/api/codeforces/verify/check");
       setCfChallenge(null);
       setCfInput("");
-      setActionMsg(res.message);
+      toast.success(res.message);
       await loadProfile();
       await refreshMe();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     } finally {
       setCfBusy(false);
     }
@@ -139,58 +151,50 @@ export default function ProfilePage() {
 
   const handleUnlinkCf = async () => {
     if (!window.confirm("Unlink your Codeforces handle?")) return;
-    setActionErr("");
-    setActionMsg("");
     try {
       const res = await api.del("/api/codeforces/unlink");
-      setActionMsg(res.message);
+      toast.info(res.message);
       await loadProfile();
       await refreshMe();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleRefreshCf = async () => {
-    setActionErr("");
-    setActionMsg("");
     try {
       const res = await api.post(`/api/codeforces/refresh/${username}`);
-      setActionMsg(res.message);
+      toast.success(res.message);
       await loadProfile();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleStartLcVerify = async (e) => {
     e.preventDefault();
-    setActionErr("");
-    setActionMsg("");
     setLcBusy(true);
     try {
       const res = await api.post("/api/leetcode/verify/start", { username: lcInput });
       setLcChallenge(res);
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     } finally {
       setLcBusy(false);
     }
   };
 
   const handleCheckLcVerify = async () => {
-    setActionErr("");
-    setActionMsg("");
     setLcBusy(true);
     try {
       const res = await api.post("/api/leetcode/verify/check");
       setLcChallenge(null);
       setLcInput("");
-      setActionMsg(res.message);
+      toast.success(res.message);
       await loadProfile();
       await refreshMe();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     } finally {
       setLcBusy(false);
     }
@@ -198,58 +202,49 @@ export default function ProfilePage() {
 
   const handleUnlinkLc = async () => {
     if (!window.confirm("Unlink your LeetCode username?")) return;
-    setActionErr("");
-    setActionMsg("");
     try {
       const res = await api.del("/api/leetcode/unlink");
-      setActionMsg(res.message);
+      toast.info(res.message);
       await loadProfile();
       await refreshMe();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleRefreshLc = async () => {
-    setActionErr("");
-    setActionMsg("");
     try {
       const res = await api.post(`/api/leetcode/refresh/${username}`);
-      setActionMsg(res.message);
+      toast.success(res.message);
       await loadProfile();
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleReportSubmit = async (e) => {
     e.preventDefault();
-    setActionErr("");
-    setActionMsg("");
     try {
       const res = await api.post(`/api/users/${username}/report`, { reason: reportReason });
-      setActionMsg(res.message);
+      toast.success(res.message);
       setReportReason("");
       setReportOpen(false);
     } catch (err) {
-      setActionErr(err.message);
+      toast.error(err.message);
     }
   };
 
   if (loading) {
-    return (
-      <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm text-slate-400">
-        Loading student profile...
-      </div>
-    );
+    return <ProfileSkeleton />;
   }
 
   if (error || !profile) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-sm text-red-300">
-          {error || "Student not found."}
-        </div>
+        <Card variant="danger" className="flex items-center gap-3 text-sm text-red-300">
+          <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{error || "User not found."}</span>
+        </Card>
       </div>
     );
   }
@@ -259,7 +254,7 @@ export default function ProfilePage() {
 
   const removeUpsolveItem = async (itemId) => {
     try {
-      await api.delete(`/api/rooms/upsolve/${itemId}`);
+      await api.del(`/api/rooms/upsolve/${itemId}`);
       setProfile((prev) =>
         prev && prev.practice
           ? {
@@ -271,8 +266,9 @@ export default function ProfilePage() {
             }
           : prev
       );
+      toast.info("Removed from Upsolve List.");
     } catch (err) {
-      setActionErr(err.message || "Could not remove upsolve item.");
+      toast.error(err.message || "Could not remove upsolve item.");
     }
   };
 
@@ -283,6 +279,7 @@ export default function ProfilePage() {
     const r = s % 60;
     return `${m}:${String(r).padStart(2, "0")}`;
   };
+
   const cfRatingPoints = (codeforces?.rating_history || []).map((r) => ({
     rating: r.newRating,
     label: r.contestName,
@@ -303,43 +300,28 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
-      {actionMsg && (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-300">
-          {actionMsg}
-        </div>
-      )}
-      {actionErr && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
-          {actionErr}
-        </div>
-      )}
-
       {/* Header card */}
-      <div className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 md:flex-row md:items-center">
+      <Card className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
         <div className="flex items-start gap-4">
           <Avatar user={user} size="lg" cacheBust={avatarBust} />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-bold text-white">{user.full_name}</h1>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">@{user.username}</span>
-              {user.is_banned && (
-                <span className="rounded bg-red-500/20 px-2 py-0.5 text-xs text-red-300">Banned</span>
-              )}
+              <Badge tone="neutral">@{user.username}</Badge>
+              {user.is_banned && <Badge tone="danger">Banned</Badge>}
             </div>
             <p className="mt-1 text-sm text-slate-400">
               {user.institute || "Independent"} {user.country ? `• ${user.country}` : ""}
             </p>
-            {user.bio && <p className="mt-2 max-w-xl text-sm text-slate-300">{user.bio}</p>}
+            {user.bio && <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-300">{user.bio}</p>}
             <div className="mt-3 flex flex-wrap gap-2 text-xs">
-              <span className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300">
+              <Badge tone="neutral">
                 CF: {user.cf_handle ? <strong className="text-sky-400">{user.cf_handle}</strong> : "Not linked"}
-              </span>
-              <span className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300">
+              </Badge>
+              <Badge tone="neutral">
                 LC: {user.lc_username ? <strong className="text-sky-400">{user.lc_username}</strong> : "Not linked"}
-              </span>
-              <span className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300">
-                Duel Elo: <strong className="text-sky-400">{duel_stats.rating}</strong>
-              </span>
+              </Badge>
+              <Badge tone="sky">Duel Elo: {duel_stats.rating}</Badge>
             </div>
           </div>
         </div>
@@ -347,37 +329,31 @@ export default function ProfilePage() {
         <div className="flex flex-wrap items-center gap-2">
           {is_own_profile ? (
             <>
-              <label className="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400">
+              <label className={`cursor-pointer ${buttonClass("secondary", "sm")}`}>
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 Upload Photo
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleAvatarUpload} />
               </label>
               {user.has_avatar && (
-                <button
-                  onClick={handleAvatarRemove}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-400 hover:text-white"
-                >
+                <Button variant="secondary" size="sm" onClick={handleAvatarRemove}>
                   Remove Photo
-                </button>
+                </Button>
               )}
             </>
           ) : (
             <>
-              <button
-                onClick={() => setChallengeOpen((o) => !o)}
-                className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-              >
+              <Button variant="primary" size="sm" onClick={() => setChallengeOpen((o) => !o)}>
+                <Swords className="h-3.5 w-3.5" aria-hidden="true" />
                 Challenge
-              </button>
-              <button
-                onClick={() => setReportOpen((o) => !o)}
-                className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-              >
+              </Button>
+              <Button variant="dangerOutline" size="sm" onClick={() => setReportOpen((o) => !o)}>
+                <Flag className="h-3.5 w-3.5" aria-hidden="true" />
                 Report User
-              </button>
+              </Button>
             </>
           )}
         </div>
-      </div>
+      </Card>
 
       {challengeOpen && !is_own_profile && (
         <RoomForm
@@ -390,7 +366,7 @@ export default function ProfilePage() {
 
       {/* Report user form */}
       {reportOpen && !is_own_profile && (
-        <form onSubmit={handleReportSubmit} className="rounded-xl border border-red-500/30 bg-slate-900/70 p-4 space-y-3">
+        <Card as="form" variant="danger" onSubmit={handleReportSubmit} className="space-y-3">
           <h3 className="text-sm font-semibold text-red-300">Report @{user.username}</h3>
           <textarea
             required
@@ -398,28 +374,24 @@ export default function ProfilePage() {
             maxLength={500}
             value={reportReason}
             onChange={(e) => setReportReason(e.target.value)}
-            placeholder="Describe the issue (e.g. suspected cheating in duel #12)..."
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+            placeholder="Describe the issue..."
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
           />
           <div className="flex gap-2">
-            <button type="submit" className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white">
+            <Button type="submit" variant="danger" size="sm">
               Submit Report
-            </button>
-            <button
-              type="button"
-              onClick={() => setReportOpen(false)}
-              className="rounded-lg border border-slate-700 px-3.5 py-1.5 text-xs text-slate-300"
-            >
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setReportOpen(false)}>
               Cancel
-            </button>
+            </Button>
           </div>
-        </form>
+        </Card>
       )}
 
       {/* Own profile: Codeforces & LeetCode handle verification cards */}
       {is_own_profile && (
         <div className="grid gap-5 md:grid-cols-2">
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+          <Card className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold text-white">Link Codeforces Handle</h2>
@@ -428,17 +400,14 @@ export default function ProfilePage() {
                 </p>
               </div>
               {user.cf_handle && (
-                <button
-                  onClick={handleUnlinkCf}
-                  className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-                >
+                <Button variant="dangerOutline" size="xs" onClick={handleUnlinkCf}>
                   Unlink ({user.cf_handle})
-                </button>
+                </Button>
               )}
             </div>
 
             {!user.cf_handle && (
-              <div className="mt-4 space-y-4">
+              <div className="space-y-4">
                 <form onSubmit={handleStartCfVerify} className="flex flex-wrap gap-2">
                   <input
                     type="text"
@@ -446,46 +415,39 @@ export default function ProfilePage() {
                     value={cfInput}
                     onChange={(e) => setCfInput(e.target.value)}
                     placeholder="Codeforces handle"
-                    className="flex-1 min-w-[180px] rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+                    className="min-w-[180px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
                   />
-                  <button
-                    type="submit"
-                    disabled={cfBusy}
-                    className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                  >
+                  <Button type="submit" variant="primary" disabled={cfBusy}>
                     {cfBusy ? "Checking..." : "Start"}
-                  </button>
+                  </Button>
                 </form>
 
                 {cfChallenge && (
-                  <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+                  <Card variant="accent" padding="sm" className="space-y-3 text-sm">
                     <p className="font-semibold text-sky-300">{cfChallenge.instructions}</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
                       <a
                         href={cfChallenge.problem.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="rounded bg-slate-900 px-2.5 py-1 font-medium text-sky-400 hover:underline"
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-medium text-sky-400 hover:underline"
                       >
                         Open {cfChallenge.problem.contest_id}
-                        {cfChallenge.problem.index}: {cfChallenge.problem.name} ↗
+                        {cfChallenge.problem.index}: {cfChallenge.problem.name}
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
                       <span>Expires {formatIST(cfChallenge.expires_at)}</span>
                     </div>
-                    <button
-                      onClick={handleCheckCfVerify}
-                      disabled={cfBusy}
-                      className="mt-3 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-                    >
+                    <Button variant="primary" size="sm" onClick={handleCheckCfVerify} disabled={cfBusy}>
                       {cfBusy ? "Verifying..." : "Verify Submission"}
-                    </button>
-                  </div>
+                    </Button>
+                  </Card>
                 )}
               </div>
             )}
-          </section>
+          </Card>
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+          <Card className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold text-white">Link LeetCode Username</h2>
@@ -494,17 +456,14 @@ export default function ProfilePage() {
                 </p>
               </div>
               {user.lc_username && (
-                <button
-                  onClick={handleUnlinkLc}
-                  className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-                >
+                <Button variant="dangerOutline" size="xs" onClick={handleUnlinkLc}>
                   Unlink ({user.lc_username})
-                </button>
+                </Button>
               )}
             </div>
 
             {!user.lc_username && (
-              <div className="mt-4 space-y-4">
+              <div className="space-y-4">
                 <form onSubmit={handleStartLcVerify} className="flex flex-wrap gap-2">
                   <input
                     type="text"
@@ -512,65 +471,59 @@ export default function ProfilePage() {
                     value={lcInput}
                     onChange={(e) => setLcInput(e.target.value)}
                     placeholder="LeetCode username"
-                    className="flex-1 min-w-[180px] rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+                    className="min-w-[180px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
                   />
-                  <button
-                    type="submit"
-                    disabled={lcBusy}
-                    className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                  >
+                  <Button type="submit" variant="primary" disabled={lcBusy}>
                     {lcBusy ? "Checking..." : "Start"}
-                  </button>
+                  </Button>
                 </form>
 
                 {lcChallenge && (
-                  <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+                  <Card variant="accent" padding="sm" className="space-y-3 text-sm">
                     <p className="font-semibold text-sky-300">{lcChallenge.instructions}</p>
-                    <p className="mt-2 rounded bg-slate-950 px-3 py-1.5 font-mono text-xs text-white">
+                    <p className="rounded-lg bg-slate-950 px-3 py-1.5 font-mono text-xs text-white">
                       {lcChallenge.token}
                     </p>
-                    <button
-                      onClick={handleCheckLcVerify}
-                      disabled={lcBusy}
-                      className="mt-3 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-                    >
+                    <Button variant="primary" size="sm" onClick={handleCheckLcVerify} disabled={lcBusy}>
                       {lcBusy ? "Verifying..." : "Verify Bio Token"}
-                    </button>
-                  </div>
+                    </Button>
+                  </Card>
                 )}
               </div>
             )}
-          </section>
+          </Card>
         </div>
       )}
 
       {/* Codeforces stats */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
+      <Card className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-white">Codeforces Stats</h2>
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+              <Code2 className="h-5 w-5 text-sky-400" aria-hidden="true" />
+              Codeforces Stats
+            </h2>
             {codeforces?.fetched_at && (
               <p className="text-xs text-slate-400">Last synced: {formatIST(codeforces.fetched_at)}</p>
             )}
           </div>
           {user.cf_handle && (
-            <button
-              onClick={handleRefreshCf}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400"
-            >
+            <Button variant="secondary" size="sm" onClick={handleRefreshCf}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Refresh CF Stats
-            </button>
+            </Button>
           )}
         </div>
 
         {cf_error && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-            Could not refresh live Codeforces data ({cf_error}). Showing cached stats if available.
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Could not refresh live Codeforces data ({cf_error}). Showing cached stats if available.</span>
           </div>
         )}
 
         {!user.cf_handle ? (
-          <p className="text-sm text-slate-400">No Codeforces handle linked yet.</p>
+          <EmptyState icon={Code2} title="No Codeforces handle linked yet" />
         ) : !codeforces ? (
           <p className="text-sm text-slate-400">Codeforces stats unavailable right now.</p>
         ) : (
@@ -578,25 +531,21 @@ export default function ProfilePage() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Current Rating</p>
-                <p className={`mt-1 text-2xl font-bold ${getCfRankColor(codeforces.rank)}`}>
+                <p className={`mt-1 text-2xl font-bold tabular-nums ${getCfRankColor(codeforces.rank)}`}>
                   {codeforces.rating ?? "Unrated"}
                 </p>
-                <p className={`text-xs capitalize ${getCfRankColor(codeforces.rank)}`}>
-                  {codeforces.rank || "unrated"}
-                </p>
+                <p className={`text-xs capitalize ${getCfRankColor(codeforces.rank)}`}>{codeforces.rank || "unrated"}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Max Rating</p>
-                <p className={`mt-1 text-2xl font-bold ${getCfRankColor(codeforces.max_rank)}`}>
+                <p className={`mt-1 text-2xl font-bold tabular-nums ${getCfRankColor(codeforces.max_rank)}`}>
                   {codeforces.max_rating ?? "—"}
                 </p>
-                <p className={`text-xs capitalize ${getCfRankColor(codeforces.max_rank)}`}>
-                  {codeforces.max_rank || "—"}
-                </p>
+                <p className={`text-xs capitalize ${getCfRankColor(codeforces.max_rank)}`}>{codeforces.max_rank || "—"}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Unique Solved</p>
-                <p className="mt-1 text-2xl font-bold text-white">{codeforces.unique_solved_count}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-white">{codeforces.unique_solved_count}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Handle</p>
@@ -604,9 +553,10 @@ export default function ProfilePage() {
                   href={`https://codeforces.com/profile/${codeforces.handle}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 inline-block text-lg font-bold text-sky-400 hover:underline"
+                  className="mt-1 inline-flex items-center gap-1 text-lg font-bold text-sky-400 hover:underline"
                 >
-                  {codeforces.handle} ↗
+                  <span>{codeforces.handle}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </a>
               </div>
             </div>
@@ -630,7 +580,7 @@ export default function ProfilePage() {
                             style={{ width: `${Math.round((count / maxBucketVal) * 100)}%` }}
                           />
                         </div>
-                        <span className="w-8 text-right font-mono text-slate-300">{count}</span>
+                        <span className="w-8 text-right font-mono tabular-nums text-slate-300">{count}</span>
                       </div>
                     ))}
                   </div>
@@ -646,12 +596,9 @@ export default function ProfilePage() {
                       <p className="text-xs text-slate-500">No tags yet.</p>
                     ) : (
                       codeforces.top_tags.map((t) => (
-                        <span
-                          key={t.tag}
-                          className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs text-slate-300"
-                        >
+                        <Badge key={t.tag} tone="neutral">
                           {t.tag} <span className="text-sky-400">({t.count})</span>
-                        </span>
+                        </Badge>
                       ))
                     )}
                   </div>
@@ -665,15 +612,10 @@ export default function ProfilePage() {
                     <ul className="space-y-1.5 text-xs">
                       {codeforces.recent_accepted.slice(0, 6).map((p, idx) => (
                         <li key={idx} className="flex items-center justify-between gap-2">
-                          <a
-                            href={p.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="truncate text-sky-400 hover:underline"
-                          >
+                          <a href={p.url} target="_blank" rel="noreferrer" className="truncate text-sky-400 hover:underline">
                             {p.contestId ? `${p.contestId}${p.index}` : `${p.problemsetName || "CF"} #${p.index}`}. {p.name}
                           </a>
-                          <span className="shrink-0 text-slate-400">{p.rating || "—"}</span>
+                          <span className="shrink-0 tabular-nums text-slate-400">{p.rating || "—"}</span>
                         </li>
                       ))}
                     </ul>
@@ -683,35 +625,37 @@ export default function ProfilePage() {
             </div>
           </>
         )}
-      </section>
+      </Card>
 
       {/* LeetCode stats */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
+      <Card className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-white">LeetCode Stats</h2>
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+              <Code2 className="h-5 w-5 text-sky-400" aria-hidden="true" />
+              LeetCode Stats
+            </h2>
             {leetcode?.fetched_at && (
               <p className="text-xs text-slate-400">Last synced: {formatIST(leetcode.fetched_at)}</p>
             )}
           </div>
           {user.lc_username && (
-            <button
-              onClick={handleRefreshLc}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400"
-            >
+            <Button variant="secondary" size="sm" onClick={handleRefreshLc}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Refresh LC Stats
-            </button>
+            </Button>
           )}
         </div>
 
         {lc_error && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-            LeetCode data unavailable right now. Showing last cached values if present.
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>LeetCode data unavailable right now. Showing last cached values if present.</span>
           </div>
         )}
 
         {!user.lc_username ? (
-          <p className="text-sm text-slate-400">No LeetCode username linked yet.</p>
+          <EmptyState icon={Code2} title="No LeetCode username linked yet" />
         ) : !leetcode ? (
           <p className="text-sm text-slate-400">LeetCode data unavailable.</p>
         ) : (
@@ -719,23 +663,23 @@ export default function ProfilePage() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Total Solved</p>
-                <p className="mt-1 text-2xl font-bold text-white">{leetcode.total_solved}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-white">{leetcode.total_solved}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-emerald-400">Easy</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-300">{leetcode.easy_solved}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-300">{leetcode.easy_solved}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-amber-400">Medium</p>
-                <p className="mt-1 text-2xl font-bold text-amber-300">{leetcode.medium_solved}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-amber-300">{leetcode.medium_solved}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-red-400">Hard</p>
-                <p className="mt-1 text-2xl font-bold text-red-300">{leetcode.hard_solved}</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-red-300">{leetcode.hard_solved}</p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <p className="text-xs text-slate-400">Contest Rating</p>
-                <p className="mt-1 text-2xl font-bold text-sky-400">
+                <p className="mt-1 text-2xl font-bold tabular-nums text-sky-400">
                   {leetcode.contest_rating ? Math.round(leetcode.contest_rating) : "—"}
                 </p>
               </div>
@@ -762,41 +706,44 @@ export default function ProfilePage() {
             </div>
           </>
         )}
-      </section>
+      </Card>
 
       {/* Duel stats + Head-to-Head + Badges */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
+      <Card className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-white">Duel Stats & History</h2>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+            <Swords className="h-5 w-5 text-sky-400" aria-hidden="true" />
+            Duel Stats &amp; History
+          </h2>
           {!is_own_profile && (
-            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-300">
+            <Badge tone="sky" className="px-3 py-1">
               Head-to-Head vs You: {head_to_head.viewer_wins}W - {head_to_head.target_wins}L - {head_to_head.draws}D
-            </div>
+            </Badge>
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <p className="text-xs text-slate-400">Duel Rating</p>
-            <p className="mt-1 text-2xl font-bold text-sky-400">{duel_stats.rating}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-sky-400">{duel_stats.rating}</p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <p className="text-xs text-slate-400">W / L / D</p>
-            <p className="mt-1 text-xl font-bold text-white">
+            <p className="mt-1 text-xl font-bold tabular-nums text-white">
               {duel_stats.wins} / {duel_stats.losses} / {duel_stats.draws}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <p className="text-xs text-slate-400">Win Rate</p>
-            <p className="mt-1 text-2xl font-bold text-white">{duel_stats.win_rate}%</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-white">{duel_stats.win_rate}%</p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <p className="text-xs text-slate-400">Current Streak</p>
-            <p className="mt-1 text-2xl font-bold text-white">{duel_stats.current_streak}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-white">{duel_stats.current_streak}</p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             <p className="text-xs text-slate-400">Best Streak</p>
-            <p className="mt-1 text-2xl font-bold text-white">{duel_stats.best_streak}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-white">{duel_stats.best_streak}</p>
           </div>
         </div>
 
@@ -807,7 +754,7 @@ export default function ProfilePage() {
           {["codeforces", "leetcode", "mix"].map((plat) => {
             const st = duel_stats.by_platform?.[plat] || { played: 0, wins: 0, losses: 0, draws: 0 };
             return (
-              <div key={plat} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+              <div key={plat} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <p className="font-semibold uppercase text-slate-300">{plat}</p>
                 <p className="mt-1 text-slate-400">
                   {st.played} played • {st.wins}W / {st.losses}L / {st.draws}D
@@ -817,8 +764,8 @@ export default function ProfilePage() {
           })}
         </div>
 
-        {/* Mode breakdown (Quick Match, Duel Room, Battle Room) */}
-        <div className="grid gap-3 sm:grid-cols-3">
+        {/* Mode breakdown across all 4 game modes */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { key: "quick_match", label: "Quick Match" },
             { key: "duel", label: "Duel Room" },
@@ -826,7 +773,7 @@ export default function ProfilePage() {
           ].map(({ key, label }) => {
             const st = duel_stats.by_mode?.[key] || { played: 0, wins: 0, losses: 0, draws: 0 };
             return (
-              <div key={key} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+              <div key={key} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <p className="font-semibold uppercase text-sky-400">{label}</p>
                 <p className="mt-1 text-slate-400">
                   {st.played} played • {st.wins}W / {st.losses}L / {st.draws}D
@@ -835,6 +782,12 @@ export default function ProfilePage() {
               </div>
             );
           })}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+            <p className="font-semibold uppercase text-sky-400">Solo Practice</p>
+            <p className="mt-1 text-slate-400">
+              {practice?.total_sessions || 0} sessions • {practice?.problems_solved || 0} solved • Unrated
+            </p>
+          </div>
         </div>
 
         {/* Duel history filters */}
@@ -842,7 +795,7 @@ export default function ProfilePage() {
           <select
             value={platformFilter}
             onChange={(e) => setPlatformFilter(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
           >
             <option value="all">All Platforms</option>
             <option value="codeforces">Codeforces</option>
@@ -852,7 +805,7 @@ export default function ProfilePage() {
           <select
             value={resultFilter}
             onChange={(e) => setResultFilter(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
           >
             <option value="all">All Outcomes</option>
             <option value="win">Wins</option>
@@ -862,22 +815,44 @@ export default function ProfilePage() {
         </div>
 
         {filteredHistory.length === 0 ? (
-          <p className="text-xs text-slate-500">No completed duels matching these filters yet.</p>
+          <EmptyState
+            icon={Swords}
+            title="No duels yet"
+            description="No completed duels match your selected filters."
+            action={
+              is_own_profile && (
+                <Link to="/arena" className={buttonClass("soft", "sm")}>
+                  Start a Quick Match
+                </Link>
+              )
+            }
+          />
         ) : (
-          <div className="space-y-2 text-xs">
-            {filteredHistory.map((d, idx) => (
+          <div className="space-y-2">
+            {filteredHistory.map((d) => (
               <Link
-                key={idx}
+                key={d.room_code ? `room-${d.room_code}` : d.duel_id}
                 to={d.room_code ? `/room/${d.room_code}` : `/duels/${d.duel_id}`}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 hover:border-sky-500/40"
+                className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs transition duration-150 hover:border-sky-500/40"
               >
-                <span>
+                <span className="text-slate-200">
                   {d.mode ? `[${d.mode.replace("_", " ")}] ` : ""}
                   {d.opponent_username?.includes("Battle") ? d.opponent_username : `vs @${d.opponent_username}`} ({d.platform})
                 </span>
-                <span className="font-semibold uppercase text-sky-400">
+                <Badge
+                  tone={
+                    d.outcome === "win"
+                      ? "solved"
+                      : d.outcome === "loss"
+                      ? "danger"
+                      : d.outcome === "draw"
+                      ? "sky"
+                      : "neutral"
+                  }
+                  className="uppercase"
+                >
                   {d.mode === "BATTLE" && d.final_rank ? `#${d.final_rank}` : d.outcome}
-                </span>
+                </Badge>
               </Link>
             ))}
           </div>
@@ -885,57 +860,63 @@ export default function ProfilePage() {
 
         {/* Badges */}
         <div>
-          <h3 className="mb-2 text-sm font-semibold text-white">Badges ({badges.length})</h3>
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+            <Award className="h-4 w-4 text-sky-400" aria-hidden="true" />
+            Badges ({badges.length})
+          </h3>
           {badges.length === 0 ? (
             <p className="text-xs text-slate-500">No badges earned yet.</p>
           ) : (
-          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
-            {badges.map((b) => (
-              <div key={b.slug} className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs">
-                <p className="font-semibold text-sky-300">{b.name}</p>
-                <p className="mt-0.5 text-slate-300">{b.description}</p>
-                <p className="mt-1 text-[11px] text-slate-400">Earned: {formatIST(b.earned_at)}</p>
-              </div>
-            ))}
-          </div>
+            <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+              {badges.map((b) => (
+                <div key={b.slug} className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs">
+                  <p className="font-semibold text-sky-300">{b.name}</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-300">{b.description}</p>
+                  <p className="mt-1.5 text-[11px] text-slate-400">Earned: {formatIST(b.earned_at)}</p>
+                </div>
+              ))}
+            </div>
           )}
         </div>
-      </section>
+      </Card>
 
       {/* SOLO PRACTICE & UPSOLVE LIST */}
       {practice && (
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-6">
+        <Card className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold text-white">Solo Practice &amp; Upsolve List</h2>
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+              <Target className="h-5 w-5 text-sky-400" aria-hidden="true" />
+              Solo Practice &amp; Upsolve List
+            </h2>
             {is_own_profile && (
-              <Link
-                to="/arena"
-                className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
-              >
+              <Link to="/arena" className={buttonClass("soft", "sm")}>
                 Start Solo Practice →
               </Link>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
               <p className="text-slate-400">Practice Sessions</p>
-              <p className="mt-0.5 text-lg font-bold text-white">{practice.total_sessions || 0}</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-white">{practice.total_sessions || 0}</p>
             </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
               <p className="text-slate-400">Problems Solved</p>
-              <p className="mt-0.5 text-lg font-bold text-sky-400">{practice.problems_solved || 0}</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-sky-400">{practice.problems_solved || 0}</p>
             </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <p className="text-slate-400">Practice Streak</p>
-              <p className="mt-0.5 text-lg font-bold text-emerald-400">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+              <p className="flex items-center gap-1 text-slate-400">
+                <Flame className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                Practice Streak
+              </p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-emerald-400">
                 {practice.current_streak || 0}d{" "}
                 <span className="text-xs font-normal text-slate-400">(best {practice.best_streak || 0}d)</span>
               </p>
             </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
               <p className="text-slate-400">Pending Upsolves</p>
-              <p className="mt-0.5 text-lg font-bold text-amber-300">
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-amber-300">
                 {(practice.upsolve_list || []).filter((item) => !item.is_solved).length}
               </p>
             </div>
@@ -943,20 +924,23 @@ export default function ProfilePage() {
 
           {(practice.personal_bests || []).length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <Trophy className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
                 Personal Bests (Fastest Solve)
               </h3>
-              <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4 text-xs">
+              <div className="grid gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-4">
                 {practice.personal_bests.map((pb) => (
                   <div
                     key={`${pb.platform}-${pb.bucket}`}
-                    className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-amber-300">
                         {pb.platform === "codeforces" ? `CF ${pb.bucket}` : `LC ${pb.bucket}`}
                       </span>
-                      <span className="font-mono font-bold text-white">{formatMmSs(pb.best_solve_seconds)}</span>
+                      <span className="font-mono font-bold tabular-nums text-white">
+                        {formatMmSs(pb.best_solve_seconds)}
+                      </span>
                     </div>
                     <p className="mt-1 truncate text-[11px] text-slate-400">{pb.problem_title}</p>
                   </div>
@@ -972,13 +956,11 @@ export default function ProfilePage() {
               </h3>
               <div className="flex flex-wrap gap-2 text-xs">
                 {practice.avg_solve_time_by_rating.map((row) => (
-                  <span
-                    key={row.rating}
-                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-slate-200"
-                  >
-                    <span className="font-semibold text-sky-400">{row.rating}</span>: {formatMmSs(row.avg_seconds)}{" "}
+                  <Badge key={row.rating} tone="neutral" className="px-3 py-1">
+                    <span className="text-sky-400">{row.rating}</span>:{" "}
+                    <span className="font-mono">{formatMmSs(row.avg_seconds)}</span>{" "}
                     <span className="text-slate-500">({row.solved_count})</span>
-                  </span>
+                  </Badge>
                 ))}
               </div>
             </div>
@@ -986,25 +968,27 @@ export default function ProfilePage() {
 
           {(practice.history || []).length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Practice Sessions</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Recent Practice Sessions
+              </h3>
               <div className="space-y-2">
                 {practice.history.map((s) => (
                   <div
                     key={s.room_code}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-slate-300">{s.platform}</span>
+                      <Badge tone="neutral" className="uppercase">
+                        {s.platform}
+                      </Badge>
                       <span className="font-semibold text-white">
                         {s.solved_count}/{s.problem_count} solved
                       </span>
-                      <span className="text-slate-400">
-                        • {s.no_time_limit ? "No limit" : `${s.duration_minutes}m`}
-                      </span>
+                      <span className="text-slate-400">• {s.no_time_limit ? "No limit" : `${s.duration_minutes}m`}</span>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-slate-500">{formatIST(s.created_at)}</span>
-                      <Link to={`/room/${s.room_code}`} className="text-sky-400 hover:underline">
+                      <Link to={`/room/${s.room_code}`} className="font-medium text-sky-400 hover:underline">
                         View →
                       </Link>
                     </div>
@@ -1019,45 +1003,50 @@ export default function ProfilePage() {
               Upsolve List ({(practice.upsolve_list || []).length})
             </h3>
             {(practice.upsolve_list || []).length === 0 ? (
-              <p className="text-xs text-slate-400">
-                No problems in your Upsolve List yet. Unsolved problems from Solo Practice appear here automatically.
-              </p>
+              <EmptyState
+                icon={Target}
+                title="Upsolve queue is clear"
+                description="Unsolved problems from Solo Practice appear here automatically until you solve them."
+              />
             ) : (
               <div className="space-y-2">
                 {practice.upsolve_list.map((item) => (
                   <div
                     key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-slate-300">{item.platform}</span>
-                      <a href={item.url} target="_blank" rel="noreferrer" className="font-medium text-sky-400 hover:underline">
-                        {item.title} ↗
+                      <Badge tone="neutral" className="uppercase">
+                        {item.platform}
+                      </Badge>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-sky-400 hover:underline"
+                      >
+                        <span>{item.title}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                       </a>
-                      <span className="rounded bg-slate-900 px-2 py-0.5 text-slate-300">{item.difficulty_label}</span>
+                      <Badge tone="sky">{item.difficulty_label}</Badge>
                       {(item.tags || []).slice(0, 3).map((tag) => (
-                        <span key={tag} className="rounded bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-400">
+                        <span key={tag} className="rounded-lg bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-400">
                           {tag}
                         </span>
                       ))}
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       <span className="text-slate-500">Added {formatIST(item.added_at)}</span>
                       {item.is_solved ? (
-                        <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
-                          Solved ✓
-                        </span>
+                        <Badge tone="solved">Solved</Badge>
                       ) : (
-                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-300">Unsolved</span>
+                        <Badge tone="attempted">Unsolved</Badge>
                       )}
                       {is_own_profile && (
-                        <button
-                          type="button"
-                          onClick={() => removeUpsolveItem(item.id)}
-                          className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
-                        >
+                        <Button variant="ghost" size="xs" onClick={() => removeUpsolveItem(item.id)} aria-label="Remove upsolve item">
+                          <Trash2 className="h-3.5 w-3.5 text-slate-400 hover:text-red-300" aria-hidden="true" />
                           Remove
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -1065,7 +1054,7 @@ export default function ProfilePage() {
               </div>
             )}
           </div>
-        </section>
+        </Card>
       )}
     </div>
   );

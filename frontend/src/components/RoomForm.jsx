@@ -1,7 +1,11 @@
 // Reusable room creation & lobby settings editor for Duel Room (1v1), Battle Room (3-10), and Solo Practice (1 player).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, Clock, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
 import { api } from "../api/client";
+import Badge from "./ui/Badge";
+import Button from "./ui/Button";
+import Card from "./ui/Card";
 import { formatISTTimeOnly } from "../utils/time";
 
 const QUICK_DURATIONS = [15, 30, 45, 60, 90, 120];
@@ -243,106 +247,103 @@ export default function RoomForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/90 p-6">
+    <Card as="form" onSubmit={handleSubmit} padding="lg" className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-white">
-          {isEditing
-            ? `Update Room ${existingRoom.code} Settings`
-            : effectiveMode === "BATTLE"
-            ? "Create Battle Room (3–10 Players)"
-            : isSolo
-            ? "Solo Practice Session"
-            : "Create Duel Room (1v1)"}
-        </h2>
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="h-5 w-5 text-sky-400" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-white">
+            {isEditing
+              ? `Update Room ${existingRoom.code} Settings`
+              : effectiveMode === "BATTLE"
+              ? "Create Battle Room (3–10 Players)"
+              : isSolo
+              ? "Solo Practice Session"
+              : "Create Duel Room (1v1)"}
+          </h2>
+        </div>
         {onCancel && (
-          <button type="button" onClick={onCancel} className="text-xs text-slate-400 hover:text-white">
+          <Button variant="ghost" size="xs" onClick={onCancel}>
+            <X className="h-4 w-4" aria-hidden="true" />
             Close
-          </button>
+          </Button>
         )}
       </div>
 
       {/* Presets */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-slate-400">Presets:</span>
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
+          <Sparkles className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+          Presets:
+        </span>
         {isSolo && soloDefaults && (
           <>
             <button
               type="button"
               onClick={() => applyPreset("recommended")}
-              className="rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300"
+              className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300 transition duration-150 hover:bg-emerald-500/25"
             >
               Recommended
             </button>
             <button
               type="button"
               onClick={() => applyPreset("weak_topics")}
-              className="rounded-md border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300"
+              className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300 transition duration-150 hover:bg-amber-500/25"
             >
               Weak Topics
             </button>
           </>
         )}
-        <button
-          type="button"
-          onClick={() => applyPreset("quick")}
-          className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300"
-        >
+        <Button variant="soft" size="xs" onClick={() => applyPreset("quick")}>
           Quick Duel
-        </button>
-        <button
-          type="button"
-          onClick={() => applyPreset("lc_sprint")}
-          className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300"
-        >
+        </Button>
+        <Button variant="soft" size="xs" onClick={() => applyPreset("lc_sprint")}>
           LeetCode Sprint
-        </button>
-        <button
-          type="button"
-          onClick={() => applyPreset("mix")}
-          className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300"
-        >
+        </Button>
+        <Button variant="soft" size="xs" onClick={() => applyPreset("mix")}>
           Mix Battle
-        </button>
+        </Button>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
-          {error}{" "}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
           {missingPlatform && (
-            <a href="/settings" className="font-semibold underline text-sky-300">
+            <a href="/settings" className="font-semibold text-sky-300 underline">
               Verify now on your Profile →
             </a>
           )}
         </div>
       )}
 
+      {/* Lobby Access Options */}
       {!isSolo && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-2">
           {effectiveMode === "BATTLE" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Max Players (3–10)</label>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">Max Players (3–10)</label>
               <input
                 type="number"
                 min={3}
                 max={10}
                 value={maxPlayers}
                 onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
               />
             </div>
           )}
 
           {!isEditing && effectiveMode === "DUEL" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                Invite Username (optional — leave blank for code/link)
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Invite Username <span className="text-slate-500">(optional — blank for code/link)</span>
               </label>
               <input
                 type="text"
                 value={invitedUsername}
                 onChange={(e) => setInvitedUsername(e.target.value)}
                 placeholder="e.g. username"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
               />
             </div>
           )}
@@ -365,15 +366,17 @@ export default function RoomForm({
       {/* Platform & Problem count */}
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">Platform</label>
+          <label className="mb-1.5 block text-xs font-medium text-slate-300">Platform</label>
           <div className="flex gap-2">
             {["codeforces", "leetcode", "mix"].map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => handlePlatformChange(p)}
-                className={`flex-1 rounded-lg border px-2.5 py-2 text-xs font-semibold capitalize ${
-                  platform === p ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400"
+                className={`flex-1 rounded-xl border px-2.5 py-2 text-xs font-semibold capitalize transition duration-150 ${
+                  platform === p
+                    ? "border-sky-400 bg-sky-500/15 text-sky-300"
+                    : "border-slate-700 text-slate-400 hover:text-white"
                 }`}
               >
                 {p}
@@ -383,7 +386,7 @@ export default function RoomForm({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">Problems (1–6)</label>
+          <label className="mb-1.5 block text-xs font-medium text-slate-300">Problems (1–6)</label>
           <div className="grid grid-cols-6 gap-1.5">
             {[1, 2, 3, 4, 5, 6].map((cnt) => (
               <button
@@ -391,8 +394,10 @@ export default function RoomForm({
                 type="button"
                 disabled={platform === "mix" && cnt === 1}
                 onClick={() => handleCountChange(cnt)}
-                className={`rounded-lg border py-2 text-xs font-semibold disabled:opacity-35 ${
-                  problemCount === cnt ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400"
+                className={`rounded-xl border py-2 text-xs font-semibold transition duration-150 disabled:opacity-35 ${
+                  problemCount === cnt
+                    ? "border-sky-400 bg-sky-500/15 text-sky-300"
+                    : "border-slate-700 text-slate-400 hover:text-white"
                 }`}
               >
                 {cnt}
@@ -403,7 +408,7 @@ export default function RoomForm({
       </div>
 
       {platform === "mix" && (
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+        <div className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
           <div>
             <label className="mb-1 block text-xs text-slate-300">Codeforces Count</label>
             <input
@@ -416,7 +421,7 @@ export default function RoomForm({
                 setCfCount(v);
                 setLcCount(problemCount - v);
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-white"
+              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-white focus:border-sky-400 focus:outline-none"
             />
           </div>
           <div>
@@ -425,20 +430,21 @@ export default function RoomForm({
               type="number"
               readOnly
               value={lcCount}
-              className="w-full rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-1.5 text-sm text-slate-400"
+              className="w-full rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-1.5 text-sm text-slate-400"
             />
           </div>
         </div>
       )}
 
+      {/* Difficulty Settings */}
       {effectiveCfCount > 0 && (
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-sky-400">Codeforces Settings</div>
+            <div className="text-xs font-semibold text-sky-400">Codeforces Difficulty &amp; Freshness</div>
             {isSolo && soloAuto.rating && soloReasons.cf_rating && (
-              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
+              <Badge tone="solved" className="text-[11px]">
                 Auto-selected from your profile: {soloReasons.cf_rating}
-              </span>
+              </Badge>
             )}
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -450,7 +456,7 @@ export default function RoomForm({
                   setCfMinRating(Number(e.target.value));
                   setSoloAuto((prev) => ({ ...prev, rating: false }));
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
               >
                 {RATINGS.map((r) => (
                   <option key={r} value={r}>
@@ -467,7 +473,7 @@ export default function RoomForm({
                   setCfMaxRating(Number(e.target.value));
                   setSoloAuto((prev) => ({ ...prev, rating: false }));
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
               >
                 {RATINGS.map((r) => (
                   <option key={r} value={r}>
@@ -477,7 +483,7 @@ export default function RoomForm({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Contests After Year</label>
+              <label className="mb-1 block text-xs text-slate-400">Contests After Year (optional)</label>
               <input
                 type="number"
                 min={2010}
@@ -485,19 +491,18 @@ export default function RoomForm({
                 value={cfMinYear}
                 onChange={(e) => setCfMinYear(e.target.value)}
                 placeholder="e.g. 2022"
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
               />
             </div>
           </div>
           {effectiveCfCount > 1 && (
-            <label className="flex items-center gap-2 text-xs text-slate-300">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
               <input
                 type="checkbox"
                 checked={cfIncreasing}
                 onChange={(e) => {
                   const next = e.target.checked;
                   setCfIncreasing(next);
-                  // In Solo mode, enabling increasing difficulty widens upper bound to ~+300 as suggested.
                   if (isSolo && next && soloDefaults?.cf_increasing_max_rating) {
                     setCfMaxRating(soloDefaults.cf_increasing_max_rating);
                   }
@@ -514,16 +519,16 @@ export default function RoomForm({
       )}
 
       {effectiveLcCount > 0 && (
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-sky-400">LeetCode Difficulties</div>
             {isSolo && soloAuto.leetcode && soloReasons.lc_difficulties && (
-              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
+              <Badge tone="solved" className="text-[11px]">
                 Auto-selected from your profile: {soloReasons.lc_difficulties}
-              </span>
+              </Badge>
             )}
           </div>
-          <div className="grid gap-2 sm:grid-cols-6">
+          <div className="grid gap-2.5 sm:grid-cols-6">
             {Array.from({ length: effectiveLcCount }).map((_, idx) => (
               <div key={idx}>
                 <label className="mb-1 block text-xs text-slate-400">LC #{idx + 1}</label>
@@ -535,7 +540,7 @@ export default function RoomForm({
                     setLcDiffs(next);
                     setSoloAuto((prev) => ({ ...prev, leetcode: false }));
                   }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
                 >
                   <option value="Easy">Easy</option>
                   <option value="Medium">Medium</option>
@@ -547,14 +552,18 @@ export default function RoomForm({
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* Topic Tags */}
+      <div className="grid gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-2">
         <div>
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-            <label className="text-xs text-slate-300">Include Tags (comma-separated)</label>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <Tag className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              Include Tags (comma-separated)
+            </label>
             {isSolo && soloAuto.topics && soloReasons.topics && (
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+              <Badge tone="solved" className="px-2 py-0.5 text-[10px]">
                 Auto-selected from your profile
-              </span>
+              </Badge>
             )}
           </div>
           <input
@@ -565,32 +574,36 @@ export default function RoomForm({
               setSoloAuto((prev) => ({ ...prev, topics: false }));
             }}
             placeholder="e.g. dp, greedy"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
           />
           {isSolo && soloAuto.topics && soloReasons.topics && (
             <p className="mt-1 text-[11px] text-slate-400">{soloReasons.topics}</p>
           )}
         </div>
         <div>
-          <label className="mb-1 block text-xs text-slate-300">Exclude Tags (comma-separated)</label>
+          <label className="mb-1.5 block text-xs font-medium text-slate-300">Exclude Tags (comma-separated)</label>
           <input
             type="text"
             value={excludeTagsText}
             onChange={(e) => setExcludeTagsText(e.target.value)}
             placeholder="e.g. geometry"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      {/* Duration & Match Mode */}
+      <div className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-2">
         <div>
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-            <label className="text-xs font-medium text-slate-300">Duration (minutes, 10–180)</label>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <Clock className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              Duration (minutes, 10–180)
+            </label>
             {isSolo && soloAuto.duration && !noTimeLimit && soloReasons.duration && (
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+              <Badge tone="solved" className="px-2 py-0.5 text-[10px]">
                 Auto-selected from your profile
-              </span>
+              </Badge>
             )}
           </div>
           {isSolo && (
@@ -613,7 +626,7 @@ export default function RoomForm({
               setDurationStr(e.target.value);
               setSoloAuto((prev) => ({ ...prev, duration: false }));
             }}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-40"
+            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none disabled:opacity-40"
           />
           {!isDurationValid && (
             <p className="mt-1 text-xs text-red-400">Enter a whole number between 10 and 180 minutes.</p>
@@ -628,7 +641,7 @@ export default function RoomForm({
                   setDurationStr(String(m));
                   setSoloAuto((prev) => ({ ...prev, duration: false }));
                 }}
-                className={`rounded border px-2 py-0.5 text-xs disabled:opacity-40 ${
+                className={`rounded-lg border px-2.5 py-0.5 text-xs transition duration-150 disabled:opacity-40 ${
                   !noTimeLimit && durationStr === String(m)
                     ? "border-sky-400 bg-sky-500/15 text-sky-300"
                     : "border-slate-700 text-slate-400 hover:text-white"
@@ -638,26 +651,26 @@ export default function RoomForm({
               </button>
             ))}
           </div>
-          {endTimePreview && <p className="mt-1.5 text-xs text-sky-400">Ends at {endTimePreview} if started now</p>}
+          {endTimePreview && <p className="mt-1.5 text-xs text-sky-400">Ends at {endTimePreview} IST if started now</p>}
           {isSolo && soloAuto.duration && !noTimeLimit && soloReasons.duration && (
             <p className="mt-1 text-[11px] text-slate-400">{soloReasons.duration}</p>
           )}
         </div>
 
         {isSolo ? (
-          <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-300">
-            Solo Practice sessions are always unrated. Your Duel Elo is unchanged, and solved problems count in your
-            Coding Activity stats and Practice streaks.
+          <div className="flex items-center rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs leading-relaxed text-slate-300">
+            Solo Practice sessions are always unrated. Your Duel Elo stays unchanged, and solved problems count toward
+            your Coding Activity stats, Practice streaks, Personal Bests, and Upsolve List.
           </div>
         ) : (
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Match Mode</label>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Match Mode</label>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setIsRated(true)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold ${
-                  isRated ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400"
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition duration-150 ${
+                  isRated ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400 hover:text-white"
                 }`}
               >
                 Rated (Elo)
@@ -665,30 +678,31 @@ export default function RoomForm({
               <button
                 type="button"
                 onClick={() => setIsRated(false)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold ${
-                  !isRated ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400"
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition duration-150 ${
+                  !isRated ? "border-sky-400 bg-sky-500/15 text-sky-300" : "border-slate-700 text-slate-400 hover:text-white"
                 }`}
               >
                 Unrated
               </button>
             </div>
+            <p className="mt-2 text-xs text-slate-400">
+              {isRated ? "Affects Duel Elo after match completion." : "Casual match — saved in history with no Elo changes."}
+            </p>
           </div>
         )}
       </div>
 
-      <button
-        type="submit"
-        disabled={submitting || !isDurationValid}
-        className="w-full rounded-lg bg-sky-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-      >
+      <Button type="submit" variant="primary" size="lg" disabled={submitting || !isDurationValid} className="w-full">
         {submitting
-          ? "Picking Problems..."
+          ? isSolo
+            ? "Picking Problems..."
+            : "Saving..."
           : isEditing
           ? "Save Settings"
           : isSolo
           ? "Pick Problems & Preview"
           : `Create ${effectiveMode === "BATTLE" ? "Battle" : "Duel"} Room`}
-      </button>
-    </form>
+      </Button>
+    </Card>
   );
 }

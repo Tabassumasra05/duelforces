@@ -1,5 +1,9 @@
 // Full-screen post-match popup showing Victory/Defeat/Draw, Battle podium, Elo delta, badges, and actions.
 
+import { Award, Handshake, Medal, RotateCcw, Swords, Trophy } from "lucide-react";
+import Badge from "./ui/Badge";
+import Button from "./ui/Button";
+
 function formatMmSs(totalSeconds) {
   if (totalSeconds === null || totalSeconds === undefined) return "—";
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -9,9 +13,9 @@ function formatMmSs(totalSeconds) {
 }
 
 function formatOrdinalPlace(rank) {
-  if (rank === 1) return "🥇 1st";
-  if (rank === 2) return "🥈 2nd";
-  if (rank === 3) return "🥉 3rd";
+  if (rank === 1) return "1st";
+  if (rank === 2) return "2nd";
+  if (rank === 3) return "3rd";
   const mod100 = rank % 100;
   if (mod100 >= 11 && mod100 <= 13) return `${rank}th`;
   const mod10 = rank % 10;
@@ -64,8 +68,7 @@ export default function MatchOverModal({
 
   const isBattle = mode === "BATTLE";
   const showVictoryConfetti = isWinner && !isDraw;
-  const ratingDelta =
-    ratingBefore !== null && ratingAfter !== null ? ratingAfter - ratingBefore : null;
+  const ratingDelta = ratingBefore !== null && ratingAfter !== null ? ratingAfter - ratingBefore : null;
 
   const uniqueBadges = [];
   const seenSlugs = new Set();
@@ -83,7 +86,7 @@ export default function MatchOverModal({
       aria-modal="true"
       aria-label="Match Over"
     >
-      <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-2xl border border-slate-700/80 bg-slate-900 p-6 shadow-2xl">
+      <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto overflow-x-hidden rounded-2xl border border-slate-700/80 bg-slate-900 p-6 shadow-2xl">
         {/* Lightweight CSS confetti on Victory */}
         {showVictoryConfetti && (
           <div className="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden" aria-hidden="true">
@@ -98,41 +101,49 @@ export default function MatchOverModal({
         )}
 
         <div className="relative text-center">
-          <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">
-            Match Over
-          </p>
+          <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">Match Over</p>
 
           {isDraw ? (
             <>
-              <h2 className="mt-2 text-3xl font-extrabold text-white">🤝 Draw</h2>
+              <div className="mx-auto mt-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-500/35 bg-sky-500/15 text-sky-300">
+                <Handshake className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-3xl font-extrabold text-white">Draw</h2>
               <p className="mt-1 text-sm text-slate-300">Evenly matched to the wire.</p>
             </>
           ) : isWinner ? (
             <>
-              <h2 className="mt-2 text-3xl font-extrabold text-amber-300 sm:text-4xl">
-                🏆 Victory!
-              </h2>
+              <div className="mx-auto mt-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+                <Trophy className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-3xl font-extrabold text-amber-300 sm:text-4xl">Victory!</h2>
               <p className="mt-1 text-sm text-slate-300">
                 {isBattle ? "You took 1st place in the Battle Room!" : "You outsolved the competition."}
               </p>
             </>
           ) : (
             <>
+              <div className="mx-auto mt-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-700 bg-slate-800 text-slate-300">
+                <Swords className="h-6 w-6" aria-hidden="true" />
+              </div>
               <h2 className="mt-2 text-3xl font-extrabold text-slate-100">Defeat</h2>
               <p className="mt-1 text-sm text-slate-400">Good fight! Better luck next time.</p>
             </>
           )}
 
           {isBattle && myRank !== null && (
-            <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-sky-500/40 bg-sky-500/15 px-3.5 py-1 text-sm font-bold text-sky-300">
-              {myRank <= 3 ? formatOrdinalPlace(myRank) : `${formatOrdinalPlace(myRank)} of ${totalPlayers}`}
+            <div className="mt-3">
+              <Badge tone={myRank === 1 ? "gold" : "sky"} className="px-3.5 py-1 text-sm">
+                <Medal className="h-4 w-4" aria-hidden="true" />
+                {myRank <= 3 ? formatOrdinalPlace(myRank) : `${formatOrdinalPlace(myRank)} of ${totalPlayers}`}
+              </Badge>
             </div>
           )}
         </div>
 
         {/* Key match stats */}
         <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
             <p className="text-[11px] uppercase tracking-wider text-slate-400">
               {isBattle ? "Lobby Size" : "Opponent"}
             </p>
@@ -141,19 +152,19 @@ export default function MatchOverModal({
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
             <p className="text-[11px] uppercase tracking-wider text-slate-400">Problems Solved</p>
             <p className="mt-0.5 font-semibold text-sky-400">
               {solvedCount} / {problemCount}
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
             <p className="text-[11px] uppercase tracking-wider text-slate-400">Solve Time</p>
             <p className="mt-0.5 font-mono font-semibold text-white">{formatMmSs(solveSeconds)}</p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
             <p className="text-[11px] uppercase tracking-wider text-slate-400">Rating Change</p>
             {isRated && ratingBefore !== null && ratingAfter !== null ? (
               <p className="mt-0.5 font-semibold text-white">
@@ -173,15 +184,13 @@ export default function MatchOverModal({
 
         {/* Small Battle Room Podium */}
         {isBattle && podium.length > 0 && (
-          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Podium
-            </p>
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Podium</p>
             <div className="grid gap-2 sm:grid-cols-3">
               {podium.slice(0, 3).map((p, idx) => (
                 <div
                   key={p.username}
-                  className={`rounded-lg border p-2 text-center text-xs ${
+                  className={`rounded-xl border p-2.5 text-center text-xs ${
                     idx === 0
                       ? "border-amber-400/40 bg-amber-500/10"
                       : idx === 1
@@ -202,24 +211,21 @@ export default function MatchOverModal({
 
         {/* New badges unlocked */}
         {uniqueBadges.length > 0 && (
-          <div className="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
+          <div className="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5">
             <p className="text-xs font-semibold text-sky-300">New Badges Earned</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {uniqueBadges.map((b) => (
-                <span
-                  key={b.slug}
-                  title={b.description}
-                  className="rounded-md border border-sky-400/40 bg-slate-950/70 px-2.5 py-1 text-xs font-medium text-sky-200"
-                >
-                  🏅 {b.name}
-                </span>
+                <Badge key={b.slug} tone="sky" title={b.description}>
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                  {b.name}
+                </Badge>
               ))}
             </div>
           </div>
         )}
 
         {rematchError && (
-          <div className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <div className="mt-3 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
             {rematchError}
           </div>
         )}
@@ -227,29 +233,17 @@ export default function MatchOverModal({
         {/* Modal actions */}
         <div className="mt-6 flex flex-wrap justify-end gap-2.5">
           {!isBattle && onRematch && (
-            <button
-              type="button"
-              disabled={rematchBusy}
-              onClick={onRematch}
-              className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-            >
+            <Button variant="primary" disabled={rematchBusy} onClick={onRematch}>
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
               {rematchBusy ? "Sending Rematch..." : "Rematch"}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={onNewGame}
-            className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-sky-400"
-          >
+          <Button variant="secondary" onClick={onNewGame}>
             New Game
-          </button>
-          <button
-            type="button"
-            onClick={onViewScoreboard}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
-          >
+          </Button>
+          <Button variant="soft" onClick={onViewScoreboard}>
             View Scoreboard
-          </button>
+          </Button>
         </div>
       </div>
     </div>

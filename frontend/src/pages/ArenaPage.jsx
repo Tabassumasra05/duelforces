@@ -1,11 +1,34 @@
-// Home / Arena page: 3 game modes (Quick Match, Duel Room, Battle Room), join-with-code, open rooms, live spectate, invites, discover.
+// Arena page: 4 game modes (Quick Match, Duel Room, Battle Room, Solo Practice), join code, open rooms, live spectate, invites, discover.
 
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowRight,
+  Compass,
+  DoorOpen,
+  Eye,
+  Hash,
+  Inbox,
+  Radio,
+  Search,
+  Sparkles,
+  Swords,
+  Target,
+  Users,
+  Zap,
+} from "lucide-react";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
 import RoomForm from "../components/RoomForm";
+import Badge from "../components/ui/Badge";
+import Button, { buttonClass } from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import EmptyState from "../components/ui/EmptyState";
+import PageHeader from "../components/ui/PageHeader";
+import { CardsSkeleton } from "../components/ui/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatIST } from "../utils/time";
 
 function formatTimer(secs) {
@@ -18,15 +41,16 @@ function formatTimer(secs) {
 export default function ArenaPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [section, setSection] = useState("open"); // open | live | my | discover
   const [joinCode, setJoinCode] = useState("");
-  const [createMode, setCreateMode] = useState(null); // null | "DUEL" | "BATTLE" | { mode:"DUEL", invite:"username" }
+  const [createMode, setCreateMode] = useState(null); // null | { mode, invite }
 
   // Quick Match state
   const [qmPlatform, setQmPlatform] = useState("codeforces");
   const [qmCount, setQmCount] = useState(1);
-  const [qmState, setQmState] = useState({ status: "idle" }); // idle | searching
+  const [qmState, setQmState] = useState({ status: "idle" });
   const [qmErr, setQmErr] = useState("");
   const [qmMissing, setQmMissing] = useState(null);
 
@@ -39,40 +63,50 @@ export default function ArenaPage() {
   const [duelMin, setDuelMin] = useState("");
   const [duelMax, setDuelMax] = useState("");
   const [students, setStudents] = useState([]);
+  const [discoverLoading, setDiscoverLoading] = useState(true);
 
   // Rooms & Duels
   const [openRooms, setOpenRooms] = useState([]);
   const [liveRooms, setLiveRooms] = useState([]);
   const [liveDuels, setLiveDuels] = useState([]);
   const [myRooms, setMyRooms] = useState({ active: [], incoming_invites: [], history: [] });
+  const [arenaLoading, setArenaLoading] = useState(true);
 
   const [actionErr, setActionErr] = useState("");
   const [missingPlat, setMissingPlat] = useState(null);
 
   const loadDiscover = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (q.trim()) params.set("q", q.trim());
-    if (institute.trim()) params.set("institute", institute.trim());
-    if (country.trim()) params.set("country", country.trim());
-    if (cfMin) params.set("cf_min", cfMin);
-    if (cfMax) params.set("cf_max", cfMax);
-    if (duelMin) params.set("duel_min", duelMin);
-    if (duelMax) params.set("duel_max", duelMax);
-    const data = await api.get(`/api/users/discover?${params.toString()}`);
-    setStudents(data);
+    try {
+      const params = new URLSearchParams();
+      if (q.trim()) params.set("q", q.trim());
+      if (institute.trim()) params.set("institute", institute.trim());
+      if (country.trim()) params.set("country", country.trim());
+      if (cfMin) params.set("cf_min", cfMin);
+      if (cfMax) params.set("cf_max", cfMax);
+      if (duelMin) params.set("duel_min", duelMin);
+      if (duelMax) params.set("duel_max", duelMax);
+      const data = await api.get(`/api/users/discover?${params.toString()}`);
+      setStudents(data);
+    } finally {
+      setDiscoverLoading(false);
+    }
   }, [q, institute, country, cfMin, cfMax, duelMin, duelMax]);
 
   const loadArenaData = useCallback(async () => {
-    const [oRooms, lRooms, lDuels, mRooms] = await Promise.all([
-      api.get("/api/rooms/open"),
-      api.get("/api/rooms/live"),
-      api.get("/api/duels/live"),
-      api.get("/api/rooms/my"),
-    ]);
-    setOpenRooms(oRooms);
-    setLiveRooms(lRooms);
-    setLiveDuels(lDuels);
-    setMyRooms(mRooms);
+    try {
+      const [oRooms, lRooms, lDuels, mRooms] = await Promise.all([
+        api.get("/api/rooms/open"),
+        api.get("/api/rooms/live"),
+        api.get("/api/duels/live"),
+        api.get("/api/rooms/my"),
+      ]);
+      setOpenRooms(oRooms);
+      setLiveRooms(lRooms);
+      setLiveDuels(lDuels);
+      setMyRooms(mRooms);
+    } finally {
+      setArenaLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -91,6 +125,7 @@ export default function ArenaPage() {
         const res = await api.post("/api/matchmaking/poll");
         if (res.status === "matched" && res.room_code) {
           setQmState({ status: "idle" });
+          toast.success("Match found! Opening room...");
           navigate(`/room/${res.room_code}`);
         } else if (res.status === "searching") {
           setQmState(res);
@@ -103,7 +138,7 @@ export default function ArenaPage() {
       }
     }, 3000);
     return () => clearInterval(interval);
-  }, [qmState.status, navigate]);
+  }, [qmState.status, navigate, toast]);
 
   // Local 1-second timer increment while searching
   useEffect(() => {
@@ -125,9 +160,11 @@ export default function ArenaPage() {
         problem_count: qmCount,
       });
       if (res.status === "matched" && res.room_code) {
+        toast.success("Match found!");
         navigate(`/room/${res.room_code}`);
       } else {
         setQmState(res);
+        toast.info("Searching for an opponent...");
       }
     } catch (err) {
       setQmErr(err.message || "Could not join matchmaking.");
@@ -138,6 +175,7 @@ export default function ArenaPage() {
   const cancelQuickMatch = async () => {
     await api.post("/api/matchmaking/cancel");
     setQmState({ status: "idle" });
+    toast.info("Matchmaking cancelled.");
   };
 
   const handleJoinCode = async (e) => {
@@ -169,6 +207,7 @@ export default function ArenaPage() {
 
   const declineInvite = async (code) => {
     await api.post(`/api/rooms/${code}/decline-invite`);
+    toast.info(`Declined invite for room ${code}.`);
     await loadArenaData();
   };
 
@@ -177,27 +216,34 @@ export default function ArenaPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
+      <PageHeader
+        icon={Swords}
+        title="DuelForces Arena"
+        subtitle="Pick a game mode — Quick Match, Duel Room, Battle Room, or Solo Practice — or join a room by code."
+      />
+
       {/* Active room banner */}
       {activeRoom && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm">
-          <div>
-            <strong className="text-sky-300">Active Room: {activeRoom.code}</strong>{" "}
+        <Card variant="accent" padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm">
+            <strong className="text-sky-300">
+              {activeRoom.mode === "SOLO" ? "Active Solo Practice" : `Active Room: ${activeRoom.code}`}
+            </strong>{" "}
             <span className="text-slate-300">
-              ({activeRoom.mode.replace("_", " ")} • {activeRoom.status})
+              ({activeRoom.mode.replace("_", " ")} • {activeRoom.status.replace("_", " ")})
             </span>
           </div>
-          <Link
-            to={`/room/${activeRoom.code}`}
-            className="rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950"
-          >
-            Rejoin Room →
+          <Link to={`/room/${activeRoom.code}`} className={buttonClass("primary", "sm")}>
+            {activeRoom.mode === "SOLO" ? "Resume Practice" : "Rejoin Room"}
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
-        </div>
+        </Card>
       )}
 
       {actionErr && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
-          {actionErr}{" "}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionErr}</span>
           {missingPlat && user && (
             <Link to={`/u/${user.username}`} className="font-semibold text-sky-300 underline">
               Verify now →
@@ -206,19 +252,23 @@ export default function ArenaPage() {
         </div>
       )}
 
-      {/* Four game mode cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Four uniform game mode cards (4 cols lg, 2x2 sm/md, 1 col mobile) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: Quick Match */}
-        <div className="flex flex-col justify-between rounded-2xl border border-sky-500/30 bg-slate-900/70 p-6">
+        <Card hover variant="default" className="flex flex-col justify-between border-sky-500/35">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-400">⚡ Quick Match</span>
-              <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">Ranked 1v1</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-400">
+                <Zap className="h-4 w-4" aria-hidden="true" />
+                Quick Match
+              </span>
+              <Badge tone="sky">Ranked 1v1</Badge>
             </div>
-            <h2 className="mt-2 text-lg font-bold text-white">Instant Matchmaking</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Choose platform and 1–3 problems (30 min, rated). Matches closest Duel Elo on the same settings.
+            <h2 className="mt-2.5 text-lg font-bold text-white">Instant Matchmaking</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              1–3 problems (30m, rated). Matches closest Duel Elo on the same settings.
             </p>
+
             <div className="mt-4 flex gap-1.5">
               {["codeforces", "leetcode", "mix"].map((p) => (
                 <button
@@ -229,10 +279,10 @@ export default function ArenaPage() {
                     setQmPlatform(p);
                     if (p === "mix" && qmCount < 2) setQmCount(2);
                   }}
-                  className={`flex-1 rounded-md border px-2 py-1 text-xs font-semibold capitalize ${
+                  className={`flex-1 rounded-lg border px-2 py-1 text-xs font-semibold capitalize transition duration-150 ${
                     qmPlatform === p
                       ? "border-sky-400 bg-sky-500/15 text-sky-300"
-                      : "border-slate-700 text-slate-400"
+                      : "border-slate-700 text-slate-400 hover:text-white"
                   }`}
                 >
                   {p}
@@ -247,21 +297,22 @@ export default function ArenaPage() {
                   type="button"
                   disabled={qmState.status === "searching" || (qmPlatform === "mix" && cnt === 1)}
                   onClick={() => setQmCount(cnt)}
-                  className={`flex-1 rounded-md border px-2 py-1 text-xs font-semibold disabled:opacity-35 ${
+                  className={`flex-1 rounded-lg border px-2 py-1 text-xs font-semibold transition duration-150 disabled:opacity-35 ${
                     qmCount === cnt
                       ? "border-sky-400 bg-sky-500/15 text-sky-300"
-                      : "border-slate-700 text-slate-400"
+                      : "border-slate-700 text-slate-400 hover:text-white"
                   }`}
                 >
                   {cnt}
                 </button>
               ))}
             </div>
+
             {qmErr && (
-              <p className="mt-2 text-xs text-red-300">
+              <p className="mt-2.5 text-xs text-red-300">
                 {qmErr}{" "}
                 {qmMissing && user && (
-                  <Link to={`/u/${user.username}`} className="underline text-sky-300">
+                  <Link to={`/u/${user.username}`} className="text-sky-300 underline">
                     Verify now →
                   </Link>
                 )}
@@ -269,7 +320,7 @@ export default function ArenaPage() {
             )}
           </div>
 
-          <div className="mt-4">
+          <div className="mt-5">
             {qmState.status === "searching" ? (
               <div className="space-y-2 rounded-xl border border-sky-500/40 bg-slate-950/80 p-3 text-xs">
                 <div className="flex items-center justify-between font-semibold text-sky-300">
@@ -280,116 +331,125 @@ export default function ArenaPage() {
                   {qmState.problem_count || qmCount} problem(s) • Window:{" "}
                   {qmState.rating_window ? `±${qmState.rating_window}` : "Any rating"}
                 </p>
-                <button
-                  type="button"
-                  onClick={cancelQuickMatch}
-                  className="w-full rounded-lg border border-red-500/40 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/10"
-                >
+                <Button variant="dangerOutline" size="xs" onClick={cancelQuickMatch} className="w-full py-1.5">
                   Cancel Search
-                </button>
+                </Button>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={startQuickMatch}
-                className="w-full rounded-lg bg-sky-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-              >
+              <Button variant="primary" size="md" onClick={startQuickMatch} className="w-full">
+                <Zap className="h-4 w-4" aria-hidden="true" />
                 Find Match
-              </button>
+              </Button>
             )}
           </div>
-        </div>
+        </Card>
 
         {/* Card 2: Duel Room */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <Card hover className="flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-400">⚔️ Duel Room</span>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">1v1 Room</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-400">
+                <Swords className="h-4 w-4" aria-hidden="true" />
+                Duel Room
+              </span>
+              <Badge tone="neutral">1v1 Room</Badge>
             </div>
-            <h2 className="mt-2 text-lg font-bold text-white">Private or Open 1v1</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Custom problems, tags, rating range, and 10–180m timer. Share a 6-char room code or challenge directly.
+            <h2 className="mt-2.5 text-lg font-bold text-white">Private or Open 1v1</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Custom 1–6 problems, tags, rating range, and 10–180m timer. Share a 6-char room code or challenge directly.
             </p>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="soft"
+            size="md"
             onClick={() => setCreateMode({ mode: "DUEL", invite: "" })}
-            className="mt-4 w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-500/25"
+            className="mt-5 w-full"
           >
+            <Swords className="h-4 w-4" aria-hidden="true" />
             Create Duel Room
-          </button>
-        </div>
+          </Button>
+        </Card>
 
         {/* Card 3: Battle Room */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <Card hover className="flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-400">👥 Battle Room</span>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">3–10 Players</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-400">
+                <Users className="h-4 w-4" aria-hidden="true" />
+                Battle Room
+              </span>
+              <Badge tone="neutral">3–10 Players</Badge>
             </div>
-            <h2 className="mt-2 text-lg font-bold text-white">Multi-Player Contest</h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <h2 className="mt-2.5 text-lg font-bold text-white">Multi-Player Contest</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
               Mini ICPC scoreboard, podium finish (1st/2nd/3rd), and optional pairwise Elo rating updates.
             </p>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="soft"
+            size="md"
             onClick={() => setCreateMode({ mode: "BATTLE", invite: "" })}
-            className="mt-4 w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-500/25"
+            className="mt-5 w-full"
           >
+            <Users className="h-4 w-4" aria-hidden="true" />
             Create Battle Room
-          </button>
-        </div>
+          </Button>
+        </Card>
 
         {/* Card 4: Solo Practice */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+        <Card hover className="flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-400">🎯 Solo Practice</span>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">Unrated • 1P</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-400">
+                <Target className="h-4 w-4" aria-hidden="true" />
+                Solo Practice
+              </span>
+              <Badge tone="neutral">Unrated • 1P</Badge>
             </div>
-            <h2 className="mt-2 text-lg font-bold text-white">Solo Practice</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Practice alone with duel-style settings, smart defaults from your profile, weak topics, PBs, and upsolve list.
+            <h2 className="mt-2.5 text-lg font-bold text-white">Smart Profile Practice</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              Practice alone with smart profile-based defaults, weak topics, optional unlimited time, personal bests, and upsolve tracking.
             </p>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="soft"
+            size="md"
             onClick={() => setCreateMode({ mode: "SOLO", invite: "" })}
-            className="mt-4 w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-500/25"
+            className="mt-5 w-full"
           >
+            <Target className="h-4 w-4" aria-hidden="true" />
             Start Solo Practice
-          </button>
-        </div>
+          </Button>
+        </Card>
       </div>
 
       {/* Join with code box */}
-      <form
-        onSubmit={handleJoinCode}
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
-      >
+      <Card as="form" onSubmit={handleJoinCode} padding="sm" className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-white">Have a 6-character room code?</h3>
-          <p className="text-xs text-slate-400">Codes are case-insensitive (e.g. K7M2XP).</p>
+          <p className="text-xs text-slate-400">Join a friend&apos;s Duel Room or Battle Room (case-insensitive).</p>
         </div>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            maxLength={8}
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="Enter code"
-            className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm uppercase tracking-widest text-white focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-          >
+        <div className="flex w-full gap-2 sm:w-auto">
+          <div className="relative flex-1 sm:w-40">
+            <Hash
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              maxLength={8}
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              placeholder="e.g. K7M2XP"
+              aria-label="Enter room code"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-3 font-mono text-sm uppercase tracking-widest text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+            />
+          </div>
+          <Button type="submit" variant="primary" size="md">
             Join Room
-          </button>
+          </Button>
         </div>
-      </form>
+      </Card>
 
       {createMode && (
         <RoomForm
@@ -404,131 +464,147 @@ export default function ArenaPage() {
       )}
 
       {/* Arena Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3" role="tablist" aria-label="Arena sections">
         {[
-          { id: "open", label: `Open Rooms (${openRooms.length})` },
-          { id: "live", label: `Live Now (${liveRooms.length + liveDuels.length})` },
-          { id: "my", label: `My Invites & Games (${inviteCount})` },
-          { id: "discover", label: `Discover Players (${students.length})` },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setSection(tab.id)}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              section === tab.id
-                ? "border border-sky-500/40 bg-sky-500/15 text-sky-400"
-                : "text-slate-400 hover:bg-slate-900 hover:text-white"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+          { id: "open", icon: DoorOpen, label: `Open Rooms (${openRooms.length})` },
+          { id: "live", icon: Radio, label: `Live Now (${liveRooms.length + liveDuels.length})` },
+          { id: "my", icon: Inbox, label: `My Invites & Games (${inviteCount})` },
+          { id: "discover", icon: Compass, label: `Discover Players (${students.length})` },
+        ].map((tab) => {
+          const TabIcon = tab.icon;
+          const active = section === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSection(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition duration-150 ${
+                active
+                  ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                  : "border-transparent text-slate-400 hover:bg-slate-900 hover:text-white"
+              }`}
+            >
+              <TabIcon className="h-4 w-4" aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* OPEN ROOMS */}
-      {section === "open" && (
-        <div className="space-y-3">
-          {openRooms.length === 0 ? (
-            <p className="text-sm text-slate-400">No public rooms waiting right now. Create a public Duel or Battle Room!</p>
-          ) : (
-            openRooms.map((r) => (
-              <div
-                key={r.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    <span className="font-mono text-sky-400">{r.code}</span> • {r.mode} hosted by @{r.host_username}
-                  </p>
+      {section === "open" &&
+        (arenaLoading ? (
+          <CardsSkeleton count={2} cols="sm:grid-cols-2" />
+        ) : openRooms.length === 0 ? (
+          <EmptyState
+            icon={DoorOpen}
+            title="No public rooms open right now"
+            description="Create a public Duel Room or Battle Room, or start an instant Quick Match."
+            action={
+              <Button variant="soft" size="sm" onClick={() => setCreateMode({ mode: "DUEL", invite: "" })}>
+                Create Duel Room
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-3">
+            {openRooms.map((r) => (
+              <Card key={r.id} hover padding="sm" className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                    <span className="font-mono text-sky-400">{r.code}</span>
+                    <Badge tone="sky">{r.mode.replace("_", " ")}</Badge>
+                    <span className="text-slate-300">hosted by @{r.host_username}</span>
+                  </div>
                   <p className="text-xs text-slate-400">
                     {r.platform.toUpperCase()} • {r.problem_count} problem(s) • {r.duration_minutes}m •{" "}
                     {r.players.length}/{r.max_players} players • {r.is_rated ? "Rated" : "Unrated"}
                   </p>
                 </div>
-                <button
-                  onClick={() => joinRoomDirect(r.code)}
-                  className="rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-                >
+                <Button variant="primary" size="sm" onClick={() => joinRoomDirect(r.code)}>
                   Join Room
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+                </Button>
+              </Card>
+            ))}
+          </div>
+        ))}
 
       {/* LIVE NOW */}
-      {section === "live" && (
-        <div className="space-y-3">
-          {liveRooms.length === 0 && liveDuels.length === 0 ? (
-            <p className="text-sm text-slate-400">No live games right now.</p>
-          ) : (
-            <>
-              {liveRooms.map((r) => (
-                <div
-                  key={`room-${r.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white">
-                      {r.mode.replace("_", " ")} ({r.code}) • {r.players.length} players
-                    </p>
-                    <p className="text-xs text-slate-400">
-                      {r.platform.toUpperCase()} • {r.status} •{" "}
-                      {r.end_time ? `Ends ${formatIST(r.end_time)}` : "Ready Check"}
-                    </p>
-                  </div>
-                  <Link
-                    to={`/room/${r.code}`}
-                    className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-1.5 text-xs font-semibold text-sky-300"
-                  >
-                    Spectate
-                  </Link>
+      {section === "live" &&
+        (arenaLoading ? (
+          <CardsSkeleton count={2} cols="sm:grid-cols-2" />
+        ) : liveRooms.length === 0 && liveDuels.length === 0 ? (
+          <EmptyState
+            icon={Radio}
+            title="No live matches right now"
+            description="Start a Quick Match, Duel Room, or Battle Room and spectators can follow along live."
+            action={
+              <Button variant="primary" size="sm" onClick={startQuickMatch}>
+                Start a Quick Match
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-3">
+            {liveRooms.map((r) => (
+              <Card key={`room-${r.id}`} hover padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-white">
+                    {r.mode.replace("_", " ")} <span className="font-mono text-sky-400">({r.code})</span> •{" "}
+                    {r.players.length} players
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {r.platform.toUpperCase()} • {r.status} •{" "}
+                    {r.end_time ? `Ends ${formatIST(r.end_time)}` : "Ready Check"}
+                  </p>
                 </div>
-              ))}
-              {liveDuels.map((d) => (
-                <div
-                  key={`duel-${d.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white">
-                      @{d.challenger?.username} vs @{d.opponent?.username}
-                    </p>
-                    <p className="text-xs text-slate-400">{d.platform.toUpperCase()} • {d.status}</p>
-                  </div>
-                  <Link
-                    to={`/duels/${d.id}`}
-                    className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-1.5 text-xs font-semibold text-sky-300"
-                  >
-                    Spectate
-                  </Link>
+                <Link to={`/room/${r.code}`} className={buttonClass("soft", "sm")}>
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  Spectate
+                </Link>
+              </Card>
+            ))}
+            {liveDuels.map((d) => (
+              <Card key={`duel-${d.id}`} hover padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    @{d.challenger?.username} vs @{d.opponent?.username}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {d.platform.toUpperCase()} • {d.status}
+                  </p>
                 </div>
-              ))}
-            </>
-          )}
-        </div>
-      )}
+                <Link to={`/duels/${d.id}`} className={buttonClass("soft", "sm")}>
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  Spectate
+                </Link>
+              </Card>
+            ))}
+          </div>
+        ))}
 
       {/* MY INVITATIONS & GAMES */}
       {section === "my" && (
         <div className="space-y-6">
-          <div>
-            <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Incoming Duel Room Invitations ({inviteCount})
             </h3>
             {inviteCount === 0 ? (
-              <p className="text-xs text-slate-500">No pending Duel Room invitations.</p>
+              <EmptyState
+                icon={Inbox}
+                title="No pending Duel Room invitations"
+                description="Invitations from friends or rivals will show up here for 10 minutes."
+              />
             ) : (
               <div className="space-y-2.5">
                 {myRooms.incoming_invites.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/10 p-4"
-                  >
+                  <Card key={r.id} variant="accent" padding="sm" className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-white">
-                        Invite from @{r.host_username} • Room {r.code}
+                        Invite from @{r.host_username} • Room <span className="font-mono text-sky-300">{r.code}</span>
                       </p>
                       <p className="text-xs text-slate-300">
                         {r.platform.toUpperCase()} • {r.problem_count} problem(s) • {r.duration_minutes}m •{" "}
@@ -536,44 +612,42 @@ export default function ArenaPage() {
                       </p>
                     </div>
                     <div className="flex gap-2">
-                      <button
-                        onClick={() => joinRoomDirect(r.code)}
-                        className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950"
-                      >
+                      <Button variant="primary" size="sm" onClick={() => joinRoomDirect(r.code)}>
                         Accept &amp; Join
-                      </button>
-                      <button
-                        onClick={() => declineInvite(r.code)}
-                        className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300"
-                      >
-                        Reject
-                      </button>
+                      </Button>
+                      <Button variant="dangerOutline" size="sm" onClick={() => declineInvite(r.code)}>
+                        Decline
+                      </Button>
                     </div>
-                  </div>
+                  </Card>
                 ))}
               </div>
             )}
           </div>
 
-          <div>
-            <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-              Recent Room History ({myRooms.history.length})
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Recent Room &amp; Practice History ({myRooms.history.length})
             </h3>
             {myRooms.history.length === 0 ? (
-              <p className="text-xs text-slate-500">No completed or cancelled rooms yet.</p>
+              <EmptyState
+                icon={Sparkles}
+                title="No completed sessions yet"
+                description="Finish a Duel Room, Battle Room, Quick Match, or Solo Practice session to see it here."
+              />
             ) : (
               <div className="space-y-2">
                 {myRooms.history.map((r) => (
-                  <Link
-                    key={r.id}
-                    to={`/room/${r.code}`}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs hover:border-sky-500/40"
-                  >
-                    <span>
-                      <strong className="text-white">{r.mode.replace("_", " ")} ({r.code})</strong> •{" "}
-                      {r.platform.toUpperCase()} • {r.players.length}p
-                    </span>
-                    <span className="font-semibold text-sky-400">{r.status}</span>
+                  <Link key={r.id} to={`/room/${r.code}`} className="block">
+                    <Card hover padding="sm" className="flex items-center justify-between text-xs">
+                      <span>
+                        <strong className="text-white">
+                          {r.mode === "SOLO" ? "SOLO PRACTICE" : r.mode.replace("_", " ")} ({r.code})
+                        </strong>{" "}
+                        • {r.platform.toUpperCase()} • {r.players.length}p
+                      </span>
+                      <Badge tone={r.status === "FINISHED" ? "solved" : "neutral"}>{r.status}</Badge>
+                    </Card>
                   </Link>
                 ))}
               </div>
@@ -585,41 +659,47 @@ export default function ArenaPage() {
       {/* DISCOVER PLAYERS */}
       {section === "discover" && (
         <div className="space-y-5">
-          <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-4 lg:grid-cols-7">
-            <input
-              type="text"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search name / handle"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white sm:col-span-2"
-            />
+          <Card padding="sm" className="grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
+            <div className="relative sm:col-span-2">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search name / handle"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+              />
+            </div>
             <input
               type="text"
               value={institute}
               onChange={(e) => setInstitute(e.target.value)}
               placeholder="Institute / College"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
             />
             <input
               type="text"
               value={country}
               onChange={(e) => setCountry(e.target.value)}
               placeholder="Country"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
             />
             <input
               type="number"
               value={cfMin}
               onChange={(e) => setCfMin(e.target.value)}
               placeholder="CF Min"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
             />
             <input
               type="number"
               value={cfMax}
               onChange={(e) => setCfMax(e.target.value)}
               placeholder="CF Max"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
             />
             <div className="flex gap-1.5">
               <input
@@ -627,24 +707,47 @@ export default function ArenaPage() {
                 value={duelMin}
                 onChange={(e) => setDuelMin(e.target.value)}
                 placeholder="Elo Min"
-                className="w-1/2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                className="w-1/2 rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
               />
               <input
                 type="number"
                 value={duelMax}
                 onChange={(e) => setDuelMax(e.target.value)}
                 placeholder="Elo Max"
-                className="w-1/2 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                className="w-1/2 rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
               />
             </div>
-          </div>
+          </Card>
 
-          {students.length === 0 ? (
-            <p className="text-sm text-slate-400">No players match your filters.</p>
+          {discoverLoading ? (
+            <CardsSkeleton count={3} cols="sm:grid-cols-2 lg:grid-cols-3" />
+          ) : students.length === 0 ? (
+            <EmptyState
+              icon={Compass}
+              title="No players match your filters"
+              description="Try clearing institute, country, or rating filters."
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setQ("");
+                    setInstitute("");
+                    setCountry("");
+                    setCfMin("");
+                    setCfMax("");
+                    setDuelMin("");
+                    setDuelMax("");
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              }
+            />
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {students.map((s) => (
-                <div key={s.id} className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+                <Card key={s.id} hover padding="md" className="flex flex-col justify-between">
                   <div>
                     <div className="flex items-start gap-3">
                       <Avatar user={s} size="md" />
@@ -652,14 +755,14 @@ export default function ArenaPage() {
                         <Link to={`/u/${s.username}`} className="block truncate font-semibold text-white hover:text-sky-400">
                           {s.full_name}
                         </Link>
-                        <p className="text-xs text-slate-400">
+                        <p className="truncate text-xs text-slate-400">
                           @{s.username}
                           {s.institute ? ` • ${s.institute}` : ""}
                           {s.country ? ` • ${s.country}` : ""}
                         </p>
                       </div>
                     </div>
-                    <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-center text-xs">
+                    <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-center text-xs">
                       <div>
                         <p className="text-slate-400">CF Rating</p>
                         <p className="font-bold text-white">{s.cf_rating ?? "—"}</p>
@@ -673,25 +776,25 @@ export default function ArenaPage() {
                         <p className="font-bold text-sky-400">{s.duel_rating}</p>
                       </div>
                     </div>
-                    <p className="mt-2 text-[11px] text-slate-500">
+                    <p className="mt-2.5 text-[11px] text-slate-500">
                       Last seen: {s.last_seen_at ? formatIST(s.last_seen_at) : "—"}
                     </p>
                   </div>
                   <div className="mt-4 flex gap-2">
-                    <button
+                    <Button
+                      variant="primary"
+                      size="sm"
                       onClick={() => setCreateMode({ mode: "DUEL", invite: s.username })}
-                      className="flex-1 rounded-lg bg-sky-500 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                      className="flex-1"
                     >
+                      <Swords className="h-3.5 w-3.5" aria-hidden="true" />
                       Challenge
-                    </button>
-                    <Link
-                      to={`/u/${s.username}`}
-                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
-                    >
+                    </Button>
+                    <Link to={`/u/${s.username}`} className={buttonClass("secondary", "sm")}>
                       Profile
                     </Link>
                   </div>
-                </div>
+                </Card>
               ))}
             </div>
           )}

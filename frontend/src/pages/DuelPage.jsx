@@ -1,11 +1,27 @@
-// Live 1v1 Duel page: pending invite, READY_CHECK + LC re-roll, active polling (10s), spectate, and results.
+// Live 1v1 Duel page: pending invite, READY_CHECK + LC re-roll, active polling (5s), spectate, and results.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Award,
+  Check,
+  Clock,
+  ExternalLink,
+  Flag,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
 import { api } from "../api/client";
 import Avatar from "../components/Avatar";
 import MatchOverModal from "../components/MatchOverModal";
+import Badge from "../components/ui/Badge";
+import Button from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import { ProfileSkeleton } from "../components/ui/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatIST, parseUtcDate } from "../utils/time";
 
 function formatMmSs(totalSeconds) {
@@ -20,6 +36,7 @@ export default function DuelPage() {
   const { duelId } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [duel, setDuel] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -51,31 +68,34 @@ export default function DuelPage() {
     });
   }, []);
 
-  const loadDuel = useCallback(async (useDelta = false) => {
-    try {
-      const cur = duelStateRef.current;
-      let path = `/api/duels/${duelId}`;
-      if (useDelta && cur?.version) {
-        const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
-        path = `${path}?${params.toString()}`;
-      }
-      const data = await api.get(path);
-      if (data?.unchanged) {
+  const loadDuel = useCallback(
+    async (useDelta = false) => {
+      try {
+        const cur = duelStateRef.current;
+        let path = `/api/duels/${duelId}`;
+        if (useDelta && cur?.version) {
+          const params = new URLSearchParams({ version: cur.version, known_status: cur.status });
+          path = `${path}?${params.toString()}`;
+        }
+        const data = await api.get(path);
+        if (data?.unchanged) {
+          setError("");
+          return;
+        }
+        if (data?.delta) {
+          mergeDuelDelta(data);
+        } else {
+          setDuel(data);
+        }
         setError("");
-        return;
+      } catch (err) {
+        setError(err.message || "Could not load duel.");
+      } finally {
+        setLoading(false);
       }
-      if (data?.delta) {
-        mergeDuelDelta(data);
-      } else {
-        setDuel(data);
-      }
-      setError("");
-    } catch (err) {
-      setError(err.message || "Could not load duel.");
-    } finally {
-      setLoading(false);
-    }
-  }, [duelId, mergeDuelDelta]);
+    },
+    [duelId, mergeDuelDelta]
+  );
 
   const refreshPlayer = useCallback(
     async (username) => {
@@ -156,15 +176,16 @@ export default function DuelPage() {
   };
 
   if (loading) {
-    return <div className="mx-auto max-w-4xl px-4 py-12 text-center text-sm text-slate-400">Loading duel...</div>;
+    return <ProfileSkeleton />;
   }
 
   if (error || !duel) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-sm text-red-300">
-          {error || "Duel not found."}
-        </div>
+        <Card variant="danger" className="flex items-center gap-3 text-sm text-red-300">
+          <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{error || "Duel not found."}</span>
+        </Card>
       </div>
     );
   }
@@ -218,6 +239,7 @@ export default function DuelPage() {
     try {
       const next = await api.post(`/api/duels/${duel.id}/rematch`);
       setShowResultModal(false);
+      toast.success("Rematch created!");
       navigate(`/duels/${next.id}`);
     } catch (err) {
       setActionErr(err.message);
@@ -250,35 +272,37 @@ export default function DuelPage() {
         }}
         onViewScoreboard={() => setShowResultModal(false)}
       />
+
       {actionErr && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
-          {actionErr}
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionErr}</span>
         </div>
       )}
 
       {duel.platform_error && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
-          {duel.platform_error} — retrying automatically on next check.
+        <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{duel.platform_error} — retrying automatically on next check.</span>
         </div>
       )}
 
       {/* Top header & scoreboard */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="rounded bg-sky-500/15 px-2.5 py-1 font-semibold uppercase text-sky-400">
+      <Card className="border-sky-500/25 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="sky" className="uppercase">
               Duel #{duel.id} • {duel.platform}
-            </span>
-            <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
+            </Badge>
+            <Badge tone="neutral">
               {duel.is_rated ? "Rated" : "Unrated"} • {duel.duration_minutes}m
-            </span>
-            {isSpectator && duel.status === "active" && (
-              <span className="rounded bg-amber-500/15 px-2.5 py-1 text-amber-300">Spectating</span>
-            )}
+            </Badge>
+            {isSpectator && duel.status === "active" && <Badge tone="attempted">Spectating</Badge>}
           </div>
 
-          <div className="text-right">
-            <span className="rounded-md border border-slate-700 bg-slate-950 px-3 py-1 font-mono text-sm font-bold text-white">
+          <div className="flex items-center gap-2 rounded-2xl border border-sky-500/40 bg-slate-950 px-3.5 py-2 shadow-inner">
+            <Clock className="h-4 w-4 text-sky-400" aria-hidden="true" />
+            <span className="font-mono text-sm font-bold tabular-nums text-white">
               {duel.status === "active"
                 ? `Time Left: ${formatMmSs(secondsLeft)}`
                 : duel.status === "finalizing"
@@ -301,8 +325,10 @@ export default function DuelPage() {
               <p className="text-xs text-slate-400">Elo {duel.challenger?.duel_rating}</p>
             </div>
             <div className="text-right">
-              <p className="text-lg font-bold text-sky-400">
-                {duel.scoreboard.challenger_solved}/{duel.problem_count}
+              <p className="flex items-center justify-end text-lg font-bold tabular-nums text-sky-400">
+                <span>
+                  {duel.scoreboard.challenger_solved}/{duel.problem_count}
+                </span>
                 {duel.status === "active" && duel.challenger?.username && (
                   <button
                     type="button"
@@ -313,19 +339,20 @@ export default function DuelPage() {
                       (playerCooldowns[duel.challenger.username.toLowerCase()] || 0) > nowMs
                     }
                     onClick={() => refreshPlayer(duel.challenger.username)}
-                    className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                    className="ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition duration-150 hover:bg-slate-800 hover:text-sky-400 disabled:opacity-30"
                   >
-                    <span
-                      className={
-                        refreshingPlayer === duel.challenger.username.toLowerCase() ? "inline-block animate-spin" : ""
-                      }
-                    >
-                      🔄
-                    </span>
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        refreshingPlayer === duel.challenger.username.toLowerCase() ? "animate-spin" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
                   </button>
                 )}
               </p>
-              <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.challenger_total_seconds)}</p>
+              <p className="font-mono text-xs tabular-nums text-slate-400">
+                {formatMmSs(duel.scoreboard.challenger_total_seconds)}
+              </p>
             </div>
           </div>
 
@@ -346,8 +373,10 @@ export default function DuelPage() {
                   <p className="text-xs text-slate-400">Elo {duel.opponent?.duel_rating}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-lg font-bold text-sky-400">
-                    {duel.scoreboard.opponent_solved}/{duel.problem_count}
+                  <p className="flex items-center justify-end text-lg font-bold tabular-nums text-sky-400">
+                    <span>
+                      {duel.scoreboard.opponent_solved}/{duel.problem_count}
+                    </span>
                     {duel.status === "active" && duel.opponent?.username && (
                       <button
                         type="button"
@@ -358,19 +387,20 @@ export default function DuelPage() {
                           (playerCooldowns[duel.opponent.username.toLowerCase()] || 0) > nowMs
                         }
                         onClick={() => refreshPlayer(duel.opponent.username)}
-                        className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-xs opacity-75 transition hover:opacity-100 disabled:opacity-30"
+                        className="ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition duration-150 hover:bg-slate-800 hover:text-sky-400 disabled:opacity-30"
                       >
-                        <span
-                          className={
-                            refreshingPlayer === duel.opponent.username.toLowerCase() ? "inline-block animate-spin" : ""
-                          }
-                        >
-                          🔄
-                        </span>
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            refreshingPlayer === duel.opponent.username.toLowerCase() ? "animate-spin" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
                       </button>
                     )}
                   </p>
-                  <p className="text-xs text-slate-400">{formatMmSs(duel.scoreboard.opponent_total_seconds)}</p>
+                  <p className="font-mono text-xs tabular-nums text-slate-400">
+                    {formatMmSs(duel.scoreboard.opponent_total_seconds)}
+                  </p>
                 </div>
               </>
             ) : (
@@ -378,65 +408,71 @@ export default function DuelPage() {
             )}
           </div>
         </div>
-      </div>
+      </Card>
 
       {/* Pending invitation summary */}
       {duel.status === "pending" && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
+        <Card className="space-y-4">
           <h2 className="text-lg font-semibold text-white">Challenge Settings Summary</h2>
-          <div className="grid gap-3 text-xs text-slate-300 sm:grid-cols-3">
-            <div>Platform: <strong className="text-white">{duel.platform}</strong></div>
-            <div>Problems: <strong className="text-white">{duel.problem_count}</strong></div>
-            <div>Duration: <strong className="text-white">{duel.duration_minutes} mins</strong></div>
+          <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-300 sm:grid-cols-3">
+            <div>
+              Platform: <strong className="uppercase text-white">{duel.platform}</strong>
+            </div>
+            <div>
+              Problems: <strong className="text-white">{duel.problem_count}</strong>
+            </div>
+            <div>
+              Duration: <strong className="text-white">{duel.duration_minutes} mins</strong>
+            </div>
             {duel.cf_count > 0 && (
-              <div>CF Rating: <strong className="text-white">{duel.cf_min_rating}–{duel.cf_max_rating}</strong></div>
+              <div>
+                CF Rating: <strong className="text-white">{duel.cf_min_rating}–{duel.cf_max_rating}</strong>
+              </div>
             )}
             {duel.cf_min_year && (
-              <div>CF Freshness: <strong className="text-white">After {duel.cf_min_year}</strong></div>
+              <div>
+                CF Freshness: <strong className="text-white">After {duel.cf_min_year}</strong>
+              </div>
             )}
             {duel.lc_count > 0 && (
-              <div>LC Diffs: <strong className="text-white">{duel.lc_difficulties.join(", ")}</strong></div>
+              <div>
+                LC Diffs: <strong className="text-white">{duel.lc_difficulties.join(", ")}</strong>
+              </div>
             )}
-            <div>Include Tags: <strong className="text-white">{duel.include_tags.join(", ") || "Any"}</strong></div>
-            <div>Exclude Tags: <strong className="text-white">{duel.exclude_tags.join(", ") || "None"}</strong></div>
-            <div>Expires: <strong className="text-white">{formatIST(duel.invite_expires_at)}</strong></div>
+            <div>
+              Include Tags: <strong className="text-white">{duel.include_tags.join(", ") || "Any"}</strong>
+            </div>
+            <div>
+              Exclude Tags: <strong className="text-white">{duel.exclude_tags.join(", ") || "None"}</strong>
+            </div>
+            <div>
+              Expires: <strong className="text-white">{formatIST(duel.invite_expires_at)}</strong>
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-3 pt-2">
+          <div className="flex flex-wrap gap-3 pt-1">
             {((duel.is_open && !isChallenger) || isOpponent) && (
-              <button
-                disabled={busy}
-                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/accept`))}
-                className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-              >
+              <Button variant="primary" disabled={busy} onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/accept`))}>
                 {busy ? "Selecting Problems..." : "Accept Challenge"}
-              </button>
+              </Button>
             )}
             {isOpponent && (
-              <button
-                disabled={busy}
-                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/reject`))}
-                className="rounded-lg border border-red-500/40 px-4 py-2 text-sm text-red-300 hover:bg-red-500/10"
-              >
+              <Button variant="dangerOutline" disabled={busy} onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/reject`))}>
                 Decline
-              </button>
+              </Button>
             )}
             {isChallenger && (
-              <button
-                disabled={busy}
-                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/cancel`))}
-                className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:text-white"
-              >
+              <Button variant="secondary" disabled={busy} onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/cancel`))}>
                 Cancel Challenge
-              </button>
+              </Button>
             )}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Ready check banner */}
       {duel.status === "ready_check" && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 space-y-3">
+        <Card variant="accent" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-sky-300">Ready Check — Review Problems</h2>
@@ -445,51 +481,56 @@ export default function DuelPage() {
               </p>
             </div>
             {isParticipant && (
-              <button
-                disabled={busy || myReady}
-                onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/ready`))}
-                className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-              >
-                {myReady ? "Ready ✓ (Waiting for opponent)" : "I'm Ready"}
-              </button>
+              <Button variant="primary" disabled={busy || myReady} onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/ready`))}>
+                {myReady ? (
+                  <>
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Ready (Waiting)
+                  </>
+                ) : (
+                  "I'm Ready"
+                )}
+              </Button>
             )}
           </div>
-          <div className="flex gap-4 text-xs text-slate-300">
-            <span>
-              @{duel.challenger?.username}: {duel.challenger_ready ? "Ready ✓" : "Waiting..."}
-            </span>
-            <span>
-              @{duel.opponent?.username}: {duel.opponent_ready ? "Ready ✓" : "Waiting..."}
-            </span>
-            {isParticipant && duel.lc_count > 0 && <span>Your LeetCode re-rolls left: {myRerollsLeft}/2</span>}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge tone={duel.challenger_ready ? "solved" : "neutral"}>
+              @{duel.challenger?.username}: {duel.challenger_ready ? "Ready" : "Waiting..."}
+            </Badge>
+            <Badge tone={duel.opponent_ready ? "solved" : "neutral"}>
+              @{duel.opponent?.username}: {duel.opponent_ready ? "Ready" : "Waiting..."}
+            </Badge>
+            {isParticipant && duel.lc_count > 0 && (
+              <span className="text-slate-300">Your LeetCode re-rolls left: {myRerollsLeft}/2</span>
+            )}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Spectator banner */}
       {duel.status === "completed" && isSpectator && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-center text-sm font-semibold text-sky-200">
+        <Card variant="accent" padding="sm" className="text-center text-sm font-semibold text-sky-200">
           {duel.is_draw
             ? "The duel ended in a draw!"
             : winnerUser
             ? `@${winnerUser.username} won the duel!`
             : "Match over!"}
-        </div>
+        </Card>
       )}
 
       {/* Finalizing banner */}
       {duel.status === "finalizing" && (
-        <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5 text-sm text-sky-200">
+        <Card variant="accent" padding="sm" className="text-sm text-sky-200">
           <p className="font-semibold text-sky-300">Finalizing results...</p>
           <p className="mt-1 text-xs text-slate-300">
             Running final verification for both players. Winners are still decided by exact submission timestamps.
           </p>
-        </div>
+        </Card>
       )}
 
       {/* Result summary */}
       {(duel.status === "completed" || duel.status === "cancelled" || duel.status === "expired" || duel.status === "declined") && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-3">
+        <Card className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold text-white">
@@ -516,33 +557,27 @@ export default function DuelPage() {
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-sky-400">New Badges:</span>
                   {Array.from(new Map(duel.new_badges.map((b) => [b.slug, b])).values()).map((b) => (
-                    <span
-                      key={b.slug}
-                      title={b.description}
-                      className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300"
-                    >
+                    <Badge key={b.slug} tone="sky" title={b.description}>
+                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
                       {b.name}
-                    </span>
+                    </Badge>
                   ))}
                 </div>
               )}
             </div>
             {isParticipant && duel.opponent && (
-              <button
-                disabled={busy}
-                onClick={handleRematch}
-                className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400"
-              >
+              <Button variant="primary" size="sm" disabled={busy} onClick={handleRematch}>
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 Rematch (Same Settings)
-              </button>
+              </Button>
             )}
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* Problems table (shown in ready_check, active, completed) */}
+      {/* Problems table */}
       {duel.problems.length > 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+        <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">Duel Problems</h2>
             {duel.lc_count > 0 && (
@@ -552,60 +587,68 @@ export default function DuelPage() {
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <thead className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="py-2 pr-4">Problem</th>
-                  <th className="py-2 pr-4">Platform</th>
-                  <th className="py-2 pr-4">Difficulty</th>
-                  <th className="py-2 pr-4">@{duel.challenger?.username}</th>
-                  <th className="py-2 pr-4">@{duel.opponent?.username}</th>
-                  {duel.status === "ready_check" && duel.lc_count > 0 && <th className="py-2">Action</th>}
+                  <th className="px-3 py-2.5">Problem</th>
+                  <th className="px-3 py-2.5">Platform</th>
+                  <th className="px-3 py-2.5">Difficulty</th>
+                  <th className="px-3 py-2.5">@{duel.challenger?.username}</th>
+                  <th className="px-3 py-2.5">@{duel.opponent?.username}</th>
+                  {duel.status === "ready_check" && duel.lc_count > 0 && <th className="px-3 py-2.5">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {duel.problems.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-3 pr-4">
-                      <a href={p.url} target="_blank" rel="noreferrer" className="font-medium text-sky-400 hover:underline">
-                        {p.title} ↗
+                  <tr key={p.id} className="even:bg-slate-950/40">
+                    <td className="px-3 py-3">
+                      <a
+                        href={p.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-medium text-sky-400 hover:underline"
+                      >
+                        <span>{p.title}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       </a>
                     </td>
-                    <td className="py-3 pr-4 text-xs uppercase text-slate-300">{p.platform}</td>
-                    <td className="py-3 pr-4 text-xs text-slate-300">{p.difficulty_label}</td>
-                    <td className="py-3 pr-4 text-xs">
+                    <td className="px-3 py-3 text-xs uppercase text-slate-300">{p.platform}</td>
+                    <td className="px-3 py-3 text-xs text-slate-300">{p.difficulty_label}</td>
+                    <td className="px-3 py-3 text-xs">
                       {p.challenger_status === "solved" ? (
-                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
+                        <Badge tone="solved" className="font-mono tabular-nums">
                           Solved ({formatMmSs(p.challenger_solve_seconds)})
-                        </span>
+                        </Badge>
                       ) : p.challenger_status === "attempted" ? (
-                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">Attempted</span>
+                        <Badge tone="attempted">Attempted</Badge>
                       ) : (
                         <span className="text-slate-500">Not tried</span>
                       )}
                     </td>
-                    <td className="py-3 pr-4 text-xs">
+                    <td className="px-3 py-3 text-xs">
                       {p.opponent_status === "solved" ? (
-                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
+                        <Badge tone="solved" className="font-mono tabular-nums">
                           Solved ({formatMmSs(p.opponent_solve_seconds)})
-                        </span>
+                        </Badge>
                       ) : p.opponent_status === "attempted" ? (
-                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">Attempted</span>
+                        <Badge tone="attempted">Attempted</Badge>
                       ) : (
                         <span className="text-slate-500">Not tried</span>
                       )}
                     </td>
                     {duel.status === "ready_check" && duel.lc_count > 0 && (
-                      <td className="py-3">
+                      <td className="px-3 py-3">
                         {p.platform === "leetcode" && isParticipant && myRerollsLeft > 0 && (
-                          <button
+                          <Button
+                            variant="soft"
+                            size="xs"
                             disabled={busy}
                             onClick={() => runAction(() => api.post(`/api/duels/${duel.id}/reroll`, { duel_problem_id: p.id }))}
-                            className="rounded border border-sky-500/40 px-2.5 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
                           >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
                             Re-roll
-                          </button>
+                          </Button>
                         )}
                       </td>
                     )}
@@ -616,28 +659,28 @@ export default function DuelPage() {
           </div>
 
           {duel.status === "active" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-slate-400">
               <span>
                 Started: {formatIST(duel.start_time)} • Ends: {formatIST(duel.end_time)}
               </span>
-              <div className="flex gap-2">
-                {isParticipant && (
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      if (window.confirm("Give up this duel? Your opponent will win immediately.")) {
-                        runAction(() => api.post(`/api/duels/${duel.id}/give-up`));
-                      }
-                    }}
-                    className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
-                  >
-                    Give Up
-                  </button>
-                )}
-              </div>
+              {isParticipant && (
+                <Button
+                  variant="dangerOutline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm("Give up this duel? Your opponent will win immediately.")) {
+                      runAction(() => api.post(`/api/duels/${duel.id}/give-up`));
+                    }
+                  }}
+                >
+                  <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                  Give Up
+                </Button>
+              )}
             </div>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-/* Global styles and Tailwind CSS v4 entry point */
+/* Global styles, dark theme base tokens, shimmer skeletons, and accessible focus defaults. */
 @import "tailwindcss";
 
 @layer base {
@@ -6,7 +6,35 @@
     background-color: #090d16;
     color: #f1f5f9;
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
+
+  /* Consistent keyboard focus ring across buttons, links, inputs, and selects. */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+}
+
+/* Shimmer effect used by Skeleton placeholders while content loads. */
+@keyframes df-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.df-skeleton {
+  background: linear-gradient(90deg, rgba(30, 41, 59, 0.75) 25%, rgba(51, 65, 85, 0.65) 50%, rgba(30, 41, 59, 0.75) 75%);
+  background-size: 200% 100%;
+  animation: df-shimmer 1.6s ease-in-out infinite;
 }
 
 /* Lightweight CSS-only confetti animation for the Match Over victory popup */
