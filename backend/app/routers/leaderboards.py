@@ -122,8 +122,8 @@ def duel_leaderboard(
             else:
                 st["losses"] += 1
 
-    # 2. Rooms (DUEL, BATTLE, QUICK_MATCH)
-    for room in db.query(Room).filter(Room.status == "FINISHED").all():
+    # 2. Rooms (DUEL, BATTLE, QUICK_MATCH — never count SOLO practice)
+    for room in db.query(Room).filter(Room.status == "FINISHED", Room.mode != "SOLO").all():
         rank_ones = sum(1 for p in room.players if p.final_rank == 1)
         is_top_tie = rank_ones > 1
         r_mode = room.mode.lower()

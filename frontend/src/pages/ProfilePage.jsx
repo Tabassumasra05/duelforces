@@ -254,7 +254,35 @@ export default function ProfilePage() {
     );
   }
 
-  const { user, is_own_profile, codeforces, cf_error, leetcode, lc_error, duel_stats, head_to_head, badges } = profile;
+  const { user, is_own_profile, codeforces, cf_error, leetcode, lc_error, duel_stats, head_to_head, badges, practice } =
+    profile;
+
+  const removeUpsolveItem = async (itemId) => {
+    try {
+      await api.delete(`/api/rooms/upsolve/${itemId}`);
+      setProfile((prev) =>
+        prev && prev.practice
+          ? {
+              ...prev,
+              practice: {
+                ...prev.practice,
+                upsolve_list: (prev.practice.upsolve_list || []).filter((item) => item.id !== itemId),
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      setActionErr(err.message || "Could not remove upsolve item.");
+    }
+  };
+
+  const formatMmSs = (sec) => {
+    if (sec == null) return "—";
+    const s = Math.max(0, Math.round(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  };
   const cfRatingPoints = (codeforces?.rating_history || []).map((r) => ({
     rating: r.newRating,
     label: r.contestName,
@@ -873,6 +901,172 @@ export default function ProfilePage() {
           )}
         </div>
       </section>
+
+      {/* SOLO PRACTICE & UPSOLVE LIST */}
+      {practice && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-white">Solo Practice &amp; Upsolve List</h2>
+            {is_own_profile && (
+              <Link
+                to="/arena"
+                className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+              >
+                Start Solo Practice →
+              </Link>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <p className="text-slate-400">Practice Sessions</p>
+              <p className="mt-0.5 text-lg font-bold text-white">{practice.total_sessions || 0}</p>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <p className="text-slate-400">Problems Solved</p>
+              <p className="mt-0.5 text-lg font-bold text-sky-400">{practice.problems_solved || 0}</p>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <p className="text-slate-400">Practice Streak</p>
+              <p className="mt-0.5 text-lg font-bold text-emerald-400">
+                {practice.current_streak || 0}d{" "}
+                <span className="text-xs font-normal text-slate-400">(best {practice.best_streak || 0}d)</span>
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <p className="text-slate-400">Pending Upsolves</p>
+              <p className="mt-0.5 text-lg font-bold text-amber-300">
+                {(practice.upsolve_list || []).filter((item) => !item.is_solved).length}
+              </p>
+            </div>
+          </div>
+
+          {(practice.personal_bests || []).length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Personal Bests (Fastest Solve)
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4 text-xs">
+                {practice.personal_bests.map((pb) => (
+                  <div
+                    key={`${pb.platform}-${pb.bucket}`}
+                    className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-300">
+                        {pb.platform === "codeforces" ? `CF ${pb.bucket}` : `LC ${pb.bucket}`}
+                      </span>
+                      <span className="font-mono font-bold text-white">{formatMmSs(pb.best_solve_seconds)}</span>
+                    </div>
+                    <p className="mt-1 truncate text-[11px] text-slate-400">{pb.problem_title}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(practice.avg_solve_time_by_rating || []).length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Average Solve Time by Codeforces Rating
+              </h3>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {practice.avg_solve_time_by_rating.map((row) => (
+                  <span
+                    key={row.rating}
+                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-slate-200"
+                  >
+                    <span className="font-semibold text-sky-400">{row.rating}</span>: {formatMmSs(row.avg_seconds)}{" "}
+                    <span className="text-slate-500">({row.solved_count})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(practice.history || []).length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Practice Sessions</h3>
+              <div className="space-y-2">
+                {practice.history.map((s) => (
+                  <div
+                    key={s.room_code}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-slate-300">{s.platform}</span>
+                      <span className="font-semibold text-white">
+                        {s.solved_count}/{s.problem_count} solved
+                      </span>
+                      <span className="text-slate-400">
+                        • {s.no_time_limit ? "No limit" : `${s.duration_minutes}m`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-slate-500">{formatIST(s.created_at)}</span>
+                      <Link to={`/room/${s.room_code}`} className="text-sky-400 hover:underline">
+                        View →
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Upsolve List ({(practice.upsolve_list || []).length})
+            </h3>
+            {(practice.upsolve_list || []).length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No problems in your Upsolve List yet. Unsolved problems from Solo Practice appear here automatically.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {practice.upsolve_list.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-slate-300">{item.platform}</span>
+                      <a href={item.url} target="_blank" rel="noreferrer" className="font-medium text-sky-400 hover:underline">
+                        {item.title} ↗
+                      </a>
+                      <span className="rounded bg-slate-900 px-2 py-0.5 text-slate-300">{item.difficulty_label}</span>
+                      {(item.tags || []).slice(0, 3).map((tag) => (
+                        <span key={tag} className="rounded bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-400">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-slate-500">Added {formatIST(item.added_at)}</span>
+                      {item.is_solved ? (
+                        <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+                          Solved ✓
+                        </span>
+                      ) : (
+                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-300">Unsolved</span>
+                      )}
+                      {is_own_profile && (
+                        <button
+                          type="button"
+                          onClick={() => removeUpsolveItem(item.id)}
+                          className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

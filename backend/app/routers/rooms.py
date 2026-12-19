@@ -9,11 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_active_user
-from app.models import Notification, Room, RoomPlayer, RoomPlayerProblem, User, UserBadge
+from app.models import Notification, Room, RoomPlayer, RoomPlayerProblem, UpsolveItem, User, UserBadge
 from app.routers.users import to_public_user_out
 from app.schemas import CreateRoomRequest, JoinRoomRequest, RoomRerollRequest, UpdateRoomSettingsRequest
-from app.services import room_engine
-from app.services.room_engine import RoomEngineError
+from app.services import practice_service, room_engine
+from app.services.room_engine import MAX_REROLLS_PER_PLAYER, RoomEngineError, SOLO_MAX_REROLLS
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -81,6 +81,8 @@ def serialize_room(room: Room, db: Session, platform_error: str | None = None) -
         "include_tags": json.loads(room.include_tags_json or "[]"),
         "exclude_tags": json.loads(room.exclude_tags_json or "[]"),
         "duration_minutes": room.duration_minutes,
+        "no_time_limit": room.no_time_limit,
+        "max_rerolls": SOLO_MAX_REROLLS if room.mode == "SOLO" else MAX_REROLLS_PER_PLAYER,
         "is_rated": room.is_rated,
         "status": room.status,
         "cancel_reason": room.cancel_reason,
@@ -95,6 +97,7 @@ def serialize_room(room: Room, db: Session, platform_error: str | None = None) -
         "created_at": room.created_at,
         "platform_error": platform_error,
         "new_badges": new_badges,
+        "new_personal_bests": json.loads(room.new_personal_bests_json or "[]"),
         "players": [
             {
                 "user": to_public_user_out(rp.user).model_dump(),
@@ -177,13 +180,37 @@ def _serialize_room_poll(
     return data
 
 
+@router.get("/solo/defaults")
+def get_solo_defaults(
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Return smart Solo Practice defaults & explanations tailored to the logged-in user's profile."""
+    return practice_service.get_solo_smart_defaults(db, user)
+
+
+@router.delete("/upsolve/{item_id}")
+def delete_upsolve_item(
+    item_id: int,
+    user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Manually remove an item from the logged-in user's Upsolve List."""
+    item = db.query(UpsolveItem).filter(UpsolveItem.id == item_id, UpsolveItem.user_id == user.id).first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upsolve item not found.")
+    db.delete(item)
+    db.commit()
+    return {"message": "Removed from Upsolve List."}
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_room(
     payload: CreateRoomRequest,
     user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Create a DUEL or BATTLE room and return its 6-char join code."""
+    """Create a DUEL, BATTLE, or SOLO room and return its 6-char join code."""
     try:
         room = room_engine.create_room(
             db,
@@ -203,6 +230,7 @@ def create_room(
             include_tags=payload.include_tags,
             exclude_tags=payload.exclude_tags,
             duration_minutes=payload.duration_minutes,
+            no_time_limit=payload.no_time_limit,
             is_rated=payload.is_rated,
             invited_username=payload.invited_username,
         )
@@ -216,11 +244,11 @@ def list_open_rooms(
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """List public WAITING rooms open for anyone with required handles to join."""
+    """List public WAITING multiplayer rooms open for anyone with required handles to join."""
     room_engine.expire_stale_rooms(db)
     rooms = (
         db.query(Room)
-        .filter(Room.is_public == True, Room.status == "WAITING")  # noqa: E712
+        .filter(Room.is_public == True, Room.status == "WAITING", Room.mode != "SOLO")  # noqa: E712
         .order_by(Room.created_at.desc())
         .limit(40)
         .all()
@@ -233,11 +261,11 @@ def list_live_rooms(
     _: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    """List active READY_CHECK / LIVE / FINALIZING rooms available to spectate."""
+    """List active multiplayer rooms available to spectate (never shows SOLO practice)."""
     room_engine.expire_stale_rooms(db)
     rooms = (
         db.query(Room)
-        .filter(Room.status.in_(["READY_CHECK", "LIVE", "FINALIZING"]))
+        .filter(Room.status.in_(["READY_CHECK", "LIVE", "FINALIZING"]), Room.mode != "SOLO")
         .order_by(Room.created_at.desc())
         .limit(30)
         .all()

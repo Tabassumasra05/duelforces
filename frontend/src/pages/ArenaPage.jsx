@@ -206,8 +206,8 @@ export default function ArenaPage() {
         </div>
       )}
 
-      {/* Three big mode cards */}
-      <div className="grid gap-4 md:grid-cols-3">
+      {/* Four game mode cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: Quick Match */}
         <div className="flex flex-col justify-between rounded-2xl border border-sky-500/30 bg-slate-900/70 p-6">
           <div>
@@ -339,6 +339,27 @@ export default function ArenaPage() {
             className="mt-4 w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-500/25"
           >
             Create Battle Room
+          </button>
+        </div>
+
+        {/* Card 4: Solo Practice */}
+        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-sky-400">🎯 Solo Practice</span>
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">Unrated • 1P</span>
+            </div>
+            <h2 className="mt-2 text-lg font-bold text-white">Solo Practice</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Practice alone with duel-style settings, smart defaults from your profile, weak topics, PBs, and upsolve list.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCreateMode({ mode: "SOLO", invite: "" })}
+            className="mt-4 w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-500/25"
+          >
+            Start Solo Practice
           </button>
         </div>
       </div>

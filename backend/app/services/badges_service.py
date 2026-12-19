@@ -41,6 +41,10 @@ BADGE_CATALOG = {
     "cf_cm_plus": ("CF Candidate Master+", "Reached 1900+ rating on Codeforces."),
     "consistency_7": ("7-Day Consistency", "Solved problems on 7+ different days in the last 60 days."),
     "consistency_30": ("30-Day Consistency", "Solved problems on 30+ different days in the last 60 days."),
+    "first_practice": ("First Practice", "Completed your first Solo Practice session."),
+    "practice_streak_7": ("Practice Streak 7", "Practiced 7 days in a row in Solo Practice."),
+    "practice_streak_30": ("Practice Streak 30", "Practiced 30 days in a row in Solo Practice."),
+    "practice_100": ("100 Practice Problems", "Solved 100 problems in Solo Practice sessions."),
 }
 
 
@@ -120,11 +124,11 @@ def evaluate_badges_for_user(
     if user.best_streak >= 5:
         _award(db, user.id, "streak_5", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-    # 2. Room-wide milestones: First Quick Match, Battle Winner, Podium x10, Room Host
+    # 2. Room-wide competitive milestones (exclude SOLO practice from duel/host/platform awards)
     finished_rps = (
         db.query(RoomPlayer, Room)
         .join(Room, Room.id == RoomPlayer.room_id)
-        .filter(RoomPlayer.user_id == user.id, Room.status == "FINISHED")
+        .filter(RoomPlayer.user_id == user.id, Room.status == "FINISHED", Room.mode != "SOLO")
         .all()
     )
     if any(r.mode == "QUICK_MATCH" for _, r in finished_rps):
@@ -150,12 +154,32 @@ def evaluate_badges_for_user(
     if battle_podiums >= 10:
         _award(db, user.id, "podium_10", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-    hosted_count = db.query(Room).filter(Room.host_id == user.id, Room.status == "FINISHED").count()
+    hosted_count = db.query(Room).filter(Room.host_id == user.id, Room.status == "FINISHED", Room.mode != "SOLO").count()
     if hosted_count >= 10:
         _award(db, user.id, "room_host_10", existing_slugs, newly_awarded, duel_id, room_id, link)
 
     if "codeforces" in won_platforms and "leetcode" in won_platforms:
         _award(db, user.id, "platform_master", existing_slugs, newly_awarded, duel_id, room_id, link)
+
+    # 2B. Solo Practice badges
+    from app.services import practice_service
+    finished_solo = (
+        db.query(RoomPlayer, Room)
+        .join(Room, Room.id == RoomPlayer.room_id)
+        .filter(RoomPlayer.user_id == user.id, Room.status == "FINISHED", Room.mode == "SOLO")
+        .all()
+    )
+    if finished_solo:
+        _award(db, user.id, "first_practice", existing_slugs, newly_awarded, duel_id, room_id, link)
+        total_practice_solved = sum(rp.total_solved for rp, _ in finished_solo)
+        if total_practice_solved >= 100:
+            _award(db, user.id, "practice_100", existing_slugs, newly_awarded, duel_id, room_id, link)
+        practice_dates = [(r.completed_at or r.created_at).date() for _, r in finished_solo]
+        cur_p_streak, best_p_streak = practice_service.compute_practice_streaks(practice_dates)
+        if max(cur_p_streak, best_p_streak) >= 7:
+            _award(db, user.id, "practice_streak_7", existing_slugs, newly_awarded, duel_id, room_id, link)
+        if max(cur_p_streak, best_p_streak) >= 30:
+            _award(db, user.id, "practice_streak_30", existing_slugs, newly_awarded, duel_id, room_id, link)
 
     # 3A. Triggering legacy Duel badges
     if triggering_duel and triggering_duel.status == "completed":
@@ -180,8 +204,8 @@ def evaluate_badges_for_user(
                 if solved_cnt == triggering_duel.problem_count:
                     _award(db, user.id, "clean_sweep", existing_slugs, newly_awarded, duel_id, room_id, link)
 
-    # 3B. Triggering Room badges (Speed Demon, Giant Slayer, Clean Sweep)
-    if triggering_room and triggering_room.status == "FINISHED":
+    # 3B. Triggering competitive Room badges (Speed Demon, Giant Slayer, Clean Sweep)
+    if triggering_room and triggering_room.status == "FINISHED" and triggering_room.mode != "SOLO":
         my_rp = next((p for p in triggering_room.players if p.user_id == user.id), None)
         if my_rp:
             my_cells = (

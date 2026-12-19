@@ -131,7 +131,7 @@ class RerollRequest(BaseModel):
 
 
 class CreateRoomRequest(BaseModel):
-    mode: str = "DUEL"  # DUEL or BATTLE
+    mode: str = "DUEL"  # DUEL, BATTLE, or SOLO
     max_players: int = 2
     is_public: bool = False
     invited_username: str | None = None
@@ -144,9 +144,10 @@ class CreateRoomRequest(BaseModel):
     cf_increasing_difficulty: bool = False
     cf_min_year: int | None = None
     lc_difficulties: list[str] = Field(default_factory=list)
-    include_tags: list[str] = Field(default_factory=list)
+    include_tags: list[str] | None = None
     exclude_tags: list[str] = Field(default_factory=list)
-    duration_minutes: int = 30
+    duration_minutes: int | None = 30
+    no_time_limit: bool = False
     is_rated: bool = True
 
 

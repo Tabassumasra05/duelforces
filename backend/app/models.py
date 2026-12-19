@@ -118,6 +118,7 @@ class CodeforcesProfileCache(Base):
     rating_history_json = Column(Text, default="[]", nullable=False)
     solved_by_rating_json = Column(Text, default="{}", nullable=False)
     top_tags_json = Column(Text, default="[]", nullable=False)
+    weak_tags_json = Column(Text, default="[]", nullable=False)
     recent_accepted_json = Column(Text, default="[]", nullable=False)
     active_days_60d_json = Column(Text, default="[]", nullable=False)
     fetched_at = Column(DateTime, default=utcnow, nullable=False)
@@ -222,7 +223,9 @@ class Duel(Base):
     exclude_tags_json = Column(Text, default="[]", nullable=False)
 
     duration_minutes = Column(Integer, nullable=False)
+    no_time_limit = Column(Boolean, default=False, nullable=False)
     is_rated = Column(Boolean, default=True, nullable=False)
+    new_personal_bests_json = Column(Text, default="[]", nullable=False)
 
     # pending, ready_check, active, completed, cancelled, declined, expired
     status = Column(String(24), default="pending", index=True, nullable=False)
@@ -361,8 +364,8 @@ class Room(Base):
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String(6), unique=True, index=True, nullable=False)
     host_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
-    mode = Column(String(16), nullable=False)  # DUEL, BATTLE, QUICK_MATCH
-    max_players = Column(Integer, nullable=False)  # 2 for DUEL/QUICK_MATCH, 3..10 for BATTLE
+    mode = Column(String(16), nullable=False)  # DUEL, BATTLE, QUICK_MATCH, SOLO
+    max_players = Column(Integer, nullable=False)  # 1 for SOLO, 2 for DUEL/QUICK_MATCH, 3..10 for BATTLE
     is_public = Column(Boolean, default=False, nullable=False)
 
     platform = Column(String(16), nullable=False)  # codeforces, leetcode, mix
@@ -377,7 +380,9 @@ class Room(Base):
     include_tags_json = Column(Text, default="[]", nullable=False)
     exclude_tags_json = Column(Text, default="[]", nullable=False)
     duration_minutes = Column(Integer, nullable=False)
+    no_time_limit = Column(Boolean, default=False, nullable=False)
     is_rated = Column(Boolean, default=True, nullable=False)
+    new_personal_bests_json = Column(Text, default="[]", nullable=False)
 
     # WAITING -> READY_CHECK -> LIVE -> FINISHED / CANCELLED
     status = Column(String(24), default="WAITING", index=True, nullable=False)
@@ -483,3 +488,44 @@ class MatchmakingQueue(Base):
     duel_rating = Column(Integer, nullable=False)
     joined_at = Column(DateTime, default=utcnow, nullable=False)
     last_polled_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class UpsolveItem(Base):
+    """Unsolved problems saved automatically from Solo Practice sessions for later upsolving."""
+
+    __tablename__ = "upsolve_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", "problem_key", name="uq_upsolve_user_prob"),
+        Index("ix_upsolve_user_solved", "user_id", "is_solved"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    source_room_id = Column(Integer, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    platform = Column(String(16), nullable=False)
+    problem_key = Column(String(255), nullable=False)
+    title = Column(String(255), nullable=False)
+    difficulty_label = Column(String(32), nullable=False)
+    tags_json = Column(Text, default="[]", nullable=False)
+    url = Column(String(500), nullable=False)
+    is_solved = Column(Boolean, default=False, nullable=False)
+    solved_at = Column(DateTime, nullable=True)
+    added_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class PersonalBest(Base):
+    """Fastest Solo Practice solve time per Codeforces rating bucket or LeetCode difficulty."""
+
+    __tablename__ = "personal_bests"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", "bucket", name="uq_pb_user_platform_bucket"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    platform = Column(String(16), nullable=False)  # codeforces or leetcode
+    bucket = Column(String(32), nullable=False)  # e.g. "800", "1400", "Easy", "Medium"
+    best_solve_seconds = Column(Integer, nullable=False)
+    room_code = Column(String(6), nullable=True)
+    problem_title = Column(String(255), nullable=True)
+    achieved_at = Column(DateTime, default=utcnow, nullable=False)

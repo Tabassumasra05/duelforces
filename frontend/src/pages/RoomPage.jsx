@@ -146,9 +146,9 @@ export default function RoomPage() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [user, refreshPlayer]);
 
-  // Show the Match Over popup once per player per game when FINISHED.
+  // Show the Match Over popup once per player per game when FINISHED (Solo Practice uses its inline summary card).
   useEffect(() => {
-    if (!room || room.status !== "FINISHED" || !user?.id) return;
+    if (!room || room.status !== "FINISHED" || room.mode === "SOLO" || !user?.id) return;
     const isMine = room.players?.some((p) => p.user.id === user.id);
     if (!isMine) return;
     const seenKey = `df_seen_result_${user.id}_room_${room.code}`;
@@ -156,7 +156,7 @@ export default function RoomPage() {
       localStorage.setItem(seenKey, "1");
       setShowResultModal(true);
     }
-  }, [room?.status, room?.code, room?.players, user?.id]);
+  }, [room?.status, room?.mode, room?.code, room?.players, user?.id]);
 
   // Local 1-second timer tick.
   useEffect(() => {
@@ -212,14 +212,18 @@ export default function RoomPage() {
   }
 
   const myPlayer = room.players.find((p) => p.user.id === user?.id);
+  const isSolo = room.mode === "SOLO";
   const isHost = room.host_id === user?.id;
-  const minNeeded = room.mode === "BATTLE" ? 3 : 2;
+  const minNeeded = room.mode === "BATTLE" ? 3 : isSolo ? 1 : 2;
+  const maxRerolls = room.max_rerolls || (isSolo ? 3 : 2);
 
   const deadlineStr =
     room.status === "LIVE"
       ? room.end_time
       : room.status === "READY_CHECK"
-      ? room.ready_deadline
+      ? isSolo
+        ? room.expires_at
+        : room.ready_deadline
       : room.status === "WAITING"
       ? room.expires_at
       : null;
@@ -228,6 +232,17 @@ export default function RoomPage() {
     ? Math.max(0, Math.floor((parseUtcDate(deadlineStr).getTime() - nowMs) / 1000))
     : 0;
 
+  const elapsedSeconds =
+    room.status === "LIVE" && room.start_time
+      ? Math.max(0, Math.floor((nowMs - parseUtcDate(room.start_time).getTime()) / 1000))
+      : room.start_time && room.ended_at
+      ? Math.max(
+          0,
+          Math.floor((parseUtcDate(room.ended_at).getTime() - parseUtcDate(room.start_time).getTime()) / 1000)
+        )
+      : myPlayer?.total_solve_seconds || 0;
+  const soloElapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+
   const shareUrl = `${window.location.origin}/room/${room.code}`;
   const podium = room.status === "FINISHED" ? room.players.slice(0, 3) : [];
   const rankOnes = room.status === "FINISHED" ? room.players.filter((p) => p.final_rank === 1) : [];
@@ -235,7 +250,9 @@ export default function RoomPage() {
   const soloWinner = room.status === "FINISHED" && rankOnes.length === 1 ? rankOnes[0] : null;
   const matchOverLabel =
     room.status === "FINISHED"
-      ? isDraw
+      ? isSolo
+        ? "Practice Complete"
+        : isDraw
         ? "Match Over • Draw"
         : soloWinner
         ? `Match Over • @${soloWinner.user.username} won`
@@ -316,49 +333,57 @@ export default function RoomPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded bg-sky-500/15 px-2.5 py-1 font-semibold uppercase text-sky-400">
-              {room.mode.replace("_", " ")}
+              {isSolo ? "SOLO PRACTICE" : room.mode.replace("_", " ")}
             </span>
             <span className="rounded bg-slate-800 px-2.5 py-1 uppercase text-slate-300">{room.platform}</span>
             <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
-              {room.is_rated ? "Rated" : "Unrated"} • {room.duration_minutes}m
+              {room.is_rated ? "Rated" : "Unrated"} • {room.no_time_limit ? "No time limit" : `${room.duration_minutes}m`}
             </span>
-            <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
-              {room.is_public ? "Public" : "Private"}
-            </span>
+            {!isSolo && (
+              <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-300">
+                {room.is_public ? "Public" : "Private"}
+              </span>
+            )}
             {!myPlayer && room.status === "LIVE" && (
               <span className="rounded bg-amber-500/20 px-2.5 py-1 text-amber-300">Spectating</span>
             )}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <span className="rounded-xl border border-sky-500/40 bg-slate-950 px-4 py-1.5 font-mono text-2xl font-bold tracking-widest text-sky-400">
-              {room.code}
-            </span>
-            <button
-              type="button"
-              onClick={() => copyText(room.code, "Code")}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-            >
-              Copy Code
-            </button>
-            <button
-              type="button"
-              onClick={() => copyText(shareUrl, "Link")}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
-            >
-              Copy Link
-            </button>
-            {copiedMsg && <span className="text-xs text-sky-400">{copiedMsg}</span>}
-          </div>
+          {!isSolo && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="rounded-xl border border-sky-500/40 bg-slate-950 px-4 py-1.5 font-mono text-2xl font-bold tracking-widest text-sky-400">
+                {room.code}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyText(room.code, "Code")}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
+              >
+                Copy Code
+              </button>
+              <button
+                type="button"
+                onClick={() => copyText(shareUrl, "Link")}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-sky-400"
+              >
+                Copy Link
+              </button>
+              {copiedMsg && <span className="text-xs text-sky-400">{copiedMsg}</span>}
+            </div>
+          )}
         </div>
 
         <div className="text-right">
           <div className="rounded-md border border-slate-700 bg-slate-950 px-3.5 py-1.5 font-mono text-sm font-bold text-white">
             {room.status === "LIVE"
-              ? `Time Left: ${formatMmSs(secondsLeft)}`
+              ? room.no_time_limit
+                ? `Elapsed: ${formatMmSs(elapsedSeconds)}`
+                : `Time Left: ${formatMmSs(secondsLeft)}`
               : room.status === "FINALIZING"
               ? "Finalizing results..."
               : room.status === "READY_CHECK"
-              ? `Ready Check: ${formatMmSs(secondsLeft)}`
+              ? isSolo
+                ? `Preview (${room.problem_count} problem${room.problem_count > 1 ? "s" : ""})`
+                : `Ready Check: ${formatMmSs(secondsLeft)}`
               : room.status === "WAITING"
               ? `Lobby (${room.players.length}/${room.max_players}) • ${formatMmSs(secondsLeft)}`
               : matchOverLabel}
@@ -490,9 +515,13 @@ export default function RoomPage() {
         <div className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-sky-300">Ready Check — Review Problems</h2>
+              <h2 className="text-lg font-bold text-sky-300">
+                {isSolo ? "Solo Practice — Review Problems" : "Ready Check — Review Problems"}
+              </h2>
               <p className="text-xs text-slate-300">
-                Starts when everyone clicks Ready. Unready players are removed in {formatMmSs(secondsLeft)}.
+                {isSolo
+                  ? `Re-roll up to ${maxRerolls} problems (Codeforces or LeetCode), then click Start to begin your timer.`
+                  : `Starts when everyone clicks Ready. Unready players are removed in ${formatMmSs(secondsLeft)}.`}
               </p>
             </div>
             {myPlayer && (
@@ -502,7 +531,7 @@ export default function RoomPage() {
                   onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/ready`))}
                   className="rounded-lg bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
                 >
-                  {myPlayer.is_ready ? "Ready ✓" : "I'm Ready"}
+                  {isSolo ? "Start" : myPlayer.is_ready ? "Ready ✓" : "I'm Ready"}
                 </button>
                 <button
                   disabled={busy}
@@ -512,24 +541,26 @@ export default function RoomPage() {
                   }}
                   className="rounded-lg border border-red-500/40 px-3 py-2 text-xs text-red-300"
                 >
-                  Leave
+                  {isSolo ? "Cancel" : "Leave"}
                 </button>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2 text-xs">
-            {room.players.map((p) => (
-              <span
-                key={p.user.id}
-                className={`rounded-md border px-2.5 py-1 ${
-                  p.is_ready ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-300"
-                }`}
-              >
-                @{p.user.username}: {p.is_ready ? "Ready ✓" : "Waiting"}
-              </span>
-            ))}
-          </div>
+          {!isSolo && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              {room.players.map((p) => (
+                <span
+                  key={p.user.id}
+                  className={`rounded-md border px-2.5 py-1 ${
+                    p.is_ready ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" : "border-slate-700 bg-slate-900 text-slate-300"
+                  }`}
+                >
+                  @{p.user.username}: {p.is_ready ? "Ready ✓" : "Waiting"}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -569,15 +600,65 @@ export default function RoomPage() {
       {/* FINISHED PODIUM & RESULT */}
       {(room.status === "FINISHED" || room.status === "CANCELLED") && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
-          <h2 className="text-xl font-bold text-white">
-            {room.status === "CANCELLED"
-              ? `Room Cancelled${room.cancel_reason ? `: ${room.cancel_reason}` : ""}`
-              : room.mode === "BATTLE"
-              ? "Battle Room Final Standings"
-              : room.players.filter((p) => p.final_rank === 1).length > 1
-              ? "Match Ended in a Draw"
-              : `Winner: @${room.players.find((p) => p.final_rank === 1)?.user.username || ""}`}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-white">
+                {room.status === "CANCELLED"
+                  ? `${isSolo ? "Session" : "Room"} Cancelled${room.cancel_reason ? `: ${room.cancel_reason}` : ""}`
+                  : isSolo
+                  ? `Solved ${myPlayer?.total_solved || 0}/${room.problem_count} in ${soloElapsedMinutes} minute${
+                      soloElapsedMinutes === 1 ? "" : "s"
+                    }`
+                  : room.mode === "BATTLE"
+                  ? "Battle Room Final Standings"
+                  : room.players.filter((p) => p.final_rank === 1).length > 1
+                  ? "Match Ended in a Draw"
+                  : `Winner: @${room.players.find((p) => p.final_rank === 1)?.user.username || ""}`}
+              </h2>
+              {isSolo && room.status === "FINISHED" && (
+                <p className="mt-1 text-xs text-slate-400">
+                  Session duration: {formatMmSs(elapsedSeconds)} • Any unsolved problems were added to your Upsolve List.
+                </p>
+              )}
+            </div>
+
+            {isSolo && (
+              <div className="flex flex-wrap gap-2">
+                {myPlayer && (
+                  <button
+                    type="button"
+                    disabled={rematchBusy}
+                    onClick={handleRoomRematch}
+                    className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  >
+                    {rematchBusy ? "Preparing..." : "Practice Again"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate("/arena")}
+                  className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:border-sky-400"
+                >
+                  Back to Arena
+                </button>
+              </div>
+            )}
+          </div>
+
+          {rematchErr && isSolo && <p className="text-xs text-red-400">{rematchErr}</p>}
+
+          {isSolo && (room.new_personal_bests || []).length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {room.new_personal_bests.map((pb, idx) => (
+                <span
+                  key={`${pb.platform}-${pb.bucket}-${idx}`}
+                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200"
+                >
+                  🏆 {pb.message} ({formatMmSs(pb.solve_seconds)})
+                </span>
+              ))}
+            </div>
+          )}
 
           {room.status === "FINISHED" && room.mode === "BATTLE" && podium.length >= 3 && (
             <div className="grid gap-3 sm:grid-cols-3">
@@ -623,9 +704,13 @@ export default function RoomPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">
               {room.status === "LIVE"
-                ? "Live Scoreboard"
+                ? isSolo
+                  ? "Practice Progress"
+                  : "Live Scoreboard"
                 : room.status === "FINALIZING"
                 ? "Finalizing Results..."
+                : isSolo
+                ? "Problem Breakdown"
                 : "Final Scoreboard"}
             </h2>
             {room.status === "LIVE" && (
@@ -634,13 +719,20 @@ export default function RoomPage() {
                   <button
                     disabled={busy}
                     onClick={() => {
-                      if (window.confirm("Give up this match?")) {
+                      const prompt = isSolo
+                        ? "End this practice session early? Unsolved problems will be saved to your Upsolve List."
+                        : "Give up this match?";
+                      if (window.confirm(prompt)) {
                         runAction(() => api.post(`/api/rooms/${room.code}/give-up`));
                       }
                     }}
-                    className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
+                    className={`rounded-lg border px-3 py-1.5 text-xs ${
+                      isSolo
+                        ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                        : "border-red-500/40 text-red-300 hover:bg-red-500/10"
+                    }`}
                   >
-                    Give Up
+                    {isSolo ? "End Practice" : "Give Up"}
                   </button>
                 )}
               </div>
@@ -766,15 +858,18 @@ export default function RoomPage() {
                   <span className="text-xs uppercase text-slate-400">{p.platform}</span>
                   <span className="rounded bg-slate-900 px-2 py-0.5 text-xs text-slate-300">{p.difficulty_label}</span>
                 </div>
-                {room.status === "READY_CHECK" && p.platform === "leetcode" && myPlayer && myPlayer.rerolls_used < 2 && (
-                  <button
-                    disabled={busy}
-                    onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/reroll`, { room_problem_id: p.id }))}
-                    className="rounded border border-sky-500/40 px-3 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
-                  >
-                    Re-roll ({2 - myPlayer.rerolls_used} left)
-                  </button>
-                )}
+                {room.status === "READY_CHECK" &&
+                  myPlayer &&
+                  myPlayer.rerolls_used < maxRerolls &&
+                  (isSolo || p.platform === "leetcode") && (
+                    <button
+                      disabled={busy}
+                      onClick={() => runAction(() => api.post(`/api/rooms/${room.code}/reroll`, { room_problem_id: p.id }))}
+                      className="rounded border border-sky-500/40 px-3 py-1 text-xs text-sky-300 hover:bg-sky-500/15"
+                    >
+                      Re-roll ({maxRerolls - myPlayer.rerolls_used} left)
+                    </button>
+                  )}
               </div>
             ))}
           </div>

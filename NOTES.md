@@ -20,7 +20,7 @@ This document explains how every part of DuelForces works, why key design decisi
 - `models.py`: SQLAlchemy models:
   - Auth & Moderation: `User`, `PasswordResetToken`, `RateLimitEvent`, `UserReport`
   - Platforms & Caches: `HandleVerification`, `CodeforcesProfileCache`, `CodeforcesProblem`, `LeetCodeProfileCache`, `LeetCodeProblem`, `CacheMeta`
-  - Rooms & Matchmaking: `Room`, `RoomPlayer`, `RoomProblem`, `RoomPlayerProblem`, `MatchmakingQueue`
+  - Rooms & Matchmaking: `Room`, `RoomPlayer`, `RoomProblem`, `RoomPlayerProblem`, `MatchmakingQueue`, `UpsolveItem`, `PersonalBest`
   - Legacy Duels, History, Badges & Dev: `Duel`, `DuelProblem`, `DuelRatingHistory`, `Notification`, `UserBadge`, `MockEvent`
 - `security.py`: `bcrypt` password hashing, SHA-256 reset token hashing, PyJWT signing (`30d` Remember Me vs `1d` standard), `httpOnly` cookie helpers, email/username validation, and DB-backed sliding-window rate limiter.
 - `email_service.py`: Sends one-time password reset links over SMTP TLS, or prints `[DEV RESET LINK]` in backend logs if `SMTP_HOST` is blank.
@@ -29,7 +29,7 @@ This document explains how every part of DuelForces works, why key design decisi
 ### `backend/app/routers/`
 - `auth.py`: `/register`, `/login` (username or email + remember_me), `/logout`, `/forgot-password`, `/reset-password`, `/me`.
 - `users.py`: Profile editing, avatar upload/serving (Pillow resized to WebP), `/discover`, `/search`, `/{username}/profile` (with `by_mode` stats), and `/{username}/report`.
-- `rooms.py`: `/api/rooms` create, `/open`, `/live`, `/my`, `/join`, `/{code}` (with delta `version` polling), `/players/{username}/refresh`, `/settings`, `/leave`, `/kick/{username}`, `/start`, `/ready`, `/reroll`, `/give-up`, `/decline-invite`.
+- `rooms.py`: `/api/rooms` create, `/solo/defaults`, `/upsolve/{item_id}` (`DELETE`), `/open`, `/live`, `/my`, `/join`, `/{code}` (with delta `version` polling), `/players/{username}/refresh`, `/settings`, `/leave`, `/kick/{username}`, `/start`, `/ready`, `/reroll`, `/give-up`, `/rematch`, `/decline-invite`.
 - `matchmaking.py`: `/api/matchmaking/join`, `/poll`, `/cancel`.
 - `codeforces.py` & `leetcode.py`: Handle verification start/check, unlink, and 5-minute manual refresh.
 - `leaderboards.py`: `/coding` (CF + LC solved, filterable by institute & country) and `/duel` (min 3 rated games, filterable by mode & platform).
@@ -40,7 +40,8 @@ This document explains how every part of DuelForces works, why key design decisi
 - `room_engine.py`: Shared room lifecycle, 6-char code generator, multi-player problem selection, 3-minute ready timeout handling, 30s CF fallback, per-player quick refresh, queued `FINALIZING` verification, ICPC scoreboard ranking, and pairwise Elo.
 - `matchmaking_service.py`: Quick Match queue management, widening rating windows, stale-poll cleanup, and 3-consecutive-rematch cap.
 - `codeforces_service.py` & `leetcode_service.py`: Rate-limited API clients with retries and DB caching.
-- `badges_service.py`: Evaluates all 24 badges across duels, battles, quick matches, problem volume, CF ranks, and 60-day consistency.
+- `practice_service.py`: Solo Practice smart defaults (`get_solo_smart_defaults`), `UpsolveItem` persistence & CF/LC auto-completion, consecutive-day practice streaks, average solve time by CF rating, and `PersonalBest` tracking.
+- `badges_service.py`: Evaluates all 28 badges across duels, battles, quick matches, solo practice, problem volume, CF ranks, and 60-day consistency.
 - `mock_provider.py`: Offline simulated CF/LC data backed by `MockEvent`.
 
 ### `frontend/src/`
@@ -92,6 +93,15 @@ This document explains how every part of DuelForces works, why key design decisi
    - Rating window starts at `±100`, widens by `+50` every 15 seconds (`100 -> 150 -> 200 -> 250 -> 300 -> 350 -> 400`), and becomes `Any rating` after 105s. Both players' current windows must permit the match.
    - **Anti-Rematch Guard**: If the last 3 Quick Matches within 1 hour for either player were all against the same candidate, that pairing is blocked.
 4. Matched pair enters a `QUICK_MATCH` room (`1–3` problems, `30` min, `is_rated=True`, CF rating = average `±100`, LC = `Medium`) directly in `READY_CHECK`.
+
+### Solo Practice (`SOLO`)
+1. Reuses `Room` (`mode="SOLO"`, `max_players=1`, `is_rated=False`, optional `no_time_limit=True`). Never appears in `Open Rooms`, `Live Now`, matchmaking, Duel Elo history, or Duel leaderboards.
+2. **Smart Defaults (`GET /api/rooms/solo/defaults`)**:
+   - **CF Rating**: rounds current CF rating to nearest `100` -> `[r, r+200]` (`[r, r+300]` when increasing difficulty is enabled), or `800–1000` when unrated.
+   - **Weak Topics**: `sync_cf_profile_cache` finds CF tags with `>= 3` attempts sorted by lowest solve rate then highest failed attempts (`weak_tags_json`), mixing weak tags with general topics (or unfiltered when sparse).
+   - **LC Difficulty & Duration**: infers Easy/Medium/Hard mix from solved breakdown and suggests `~20–30m` per problem.
+3. **Pre-Start Preview & Re-roll**: Problems are picked on create in `READY_CHECK` (no 3-minute multiplayer timeout). Player gets up to **3 re-rolls** across **both** Codeforces and LeetCode before clicking **Start**.
+4. **End, Upsolve List & Personal Bests**: Ends when all problems solve, time runs out, or **End Practice** is clicked (`give-up` on `SOLO` ends cleanly without `gave_up=True`). Unsolved problems are saved to `upsolve_items` and auto-completed whenever CF or LC AC caches later contain them. Fastest solve times per CF rating bucket & LC difficulty are saved in `personal_bests` and surfaced when beaten.
 
 ### Pairwise Elo in Battle Rooms (3–10 Players)
 For `N` players in a rated room, we treat each pair `(i, j)` (`i != j`) as a mini 1v1 match based on `final_rank`:

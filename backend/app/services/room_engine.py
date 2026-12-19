@@ -22,7 +22,7 @@ from app.models import (
     RoomProblem,
     User,
 )
-from app.services import codeforces_service, leetcode_service, live_sync_service
+from app.services import codeforces_service, leetcode_service, live_sync_service, practice_service
 from app.services.codeforces_service import CodeforcesAPIError
 from app.services.leetcode_service import LeetCodeAPIError
 
@@ -38,6 +38,7 @@ FINALIZE_SYNC_PLAYER_LIMIT = 4
 FINALIZE_BATCH_SIZE = 2
 POST_END_API_GRACE_MINUTES = 30
 MAX_REROLLS_PER_PLAYER = 2
+SOLO_MAX_REROLLS = 3
 VALID_LC_DIFFS = {"Easy", "Medium", "Hard"}
 
 
@@ -122,20 +123,27 @@ def _validate_room_settings(
     cf_min_year: int | None,
     lc_difficulties: list[str],
     duration_minutes: int,
+    no_time_limit: bool = False,
 ) -> tuple[int, int, int | None, int | None, bool, int | None, list[str]]:
-    if mode not in ("DUEL", "BATTLE", "QUICK_MATCH"):
-        raise RoomEngineError("Mode must be DUEL, BATTLE, or QUICK_MATCH.")
-    if mode in ("DUEL", "QUICK_MATCH") and max_players != 2:
+    if mode not in ("DUEL", "BATTLE", "QUICK_MATCH", "SOLO"):
+        raise RoomEngineError("Mode must be DUEL, BATTLE, QUICK_MATCH, or SOLO.")
+    if mode == "SOLO":
+        max_players = 1
+    elif mode in ("DUEL", "QUICK_MATCH") and max_players != 2:
         max_players = 2
     if mode == "BATTLE" and (max_players < 3 or max_players > 10):
         raise RoomEngineError("Battle Room max players must be between 3 and 10.")
+
+    if no_time_limit and mode != "SOLO":
+        raise RoomEngineError("No time limit is only supported in Solo Practice.")
 
     if platform not in ("codeforces", "leetcode", "mix"):
         raise RoomEngineError("Platform must be codeforces, leetcode, or mix.")
     if not isinstance(problem_count, int) or problem_count < 1 or problem_count > 6:
         raise RoomEngineError("Number of problems must be a whole number between 1 and 6.")
-    if not isinstance(duration_minutes, int) or duration_minutes < 10 or duration_minutes > 180:
-        raise RoomEngineError("Duration must be a whole number between 10 and 180 minutes.")
+    if not no_time_limit:
+        if not isinstance(duration_minutes, int) or duration_minutes < 10 or duration_minutes > 180:
+            raise RoomEngineError("Duration must be a whole number between 10 and 180 minutes.")
 
     if platform == "codeforces":
         cf_count, lc_count = problem_count, 0
@@ -173,9 +181,9 @@ def expire_stale_rooms(db: Session) -> None:
     """Check-on-request expiration for 30m idle lobbies, 10m invites, and 3m ready checks."""
     now = utcnow()
 
-    # 1. Expire WAITING lobbies not started within 30 minutes.
+    # 1. Expire WAITING lobbies and unstarted SOLO review rooms not started within 30 minutes.
     db.query(Room).filter(
-        Room.status == "WAITING",
+        ((Room.status == "WAITING") | ((Room.mode == "SOLO") & (Room.status == "READY_CHECK"))),
         Room.expires_at < now,
     ).update(
         {"status": "CANCELLED", "cancel_reason": "Room expired after 30 minutes without starting"},
@@ -198,10 +206,11 @@ def expire_stale_rooms(db: Session) -> None:
             r.status = "CANCELLED"
             r.cancel_reason = "Invitation expired after 10 minutes"
 
-    # 3. Resolve READY_CHECK rooms past 3-minute deadline: remove unready players, start if enough remain.
+    # 3. Resolve multiplayer READY_CHECK rooms past 3-minute deadline: remove unready players, start if enough remain.
     timed_out_ready = (
         db.query(Room)
         .filter(
+            Room.mode != "SOLO",
             Room.status == "READY_CHECK",
             Room.ready_deadline.isnot(None),
             Room.ready_deadline < now,
@@ -250,18 +259,46 @@ def create_room(
     cf_increasing_difficulty: bool,
     cf_min_year: int | None,
     lc_difficulties: list[str],
-    include_tags: list[str],
+    include_tags: list[str] | None,
     exclude_tags: list[str],
-    duration_minutes: int,
-    is_rated: bool,
+    duration_minutes: int | None,
+    no_time_limit: bool = False,
+    is_rated: bool = True,
     invited_username: str | None = None,
 ) -> Room:
-    """Create a DUEL or BATTLE room and automatically join the host as first player."""
+    """Create a DUEL, BATTLE, or SOLO room (SOLO picks problems right away for pre-start review)."""
     expire_stale_rooms(db)
     if user_has_active_game(db, host.id):
         raise RoomEngineError("You are already in an active room or match. Finish or leave it first.")
 
     check_required_handles(host, platform)
+
+    resolved_include_tags = list(include_tags or [])
+    if mode == "SOLO":
+        defaults = practice_service.get_solo_smart_defaults(db, host)
+        if cf_min_rating is None:
+            cf_min_rating = defaults["cf_min_rating"]
+        if cf_max_rating is None:
+            cf_max_rating = (
+                defaults["cf_increasing_max_rating"]
+                if cf_increasing_difficulty
+                else defaults["cf_max_rating"]
+            )
+        if include_tags is None:
+            resolved_include_tags = defaults["include_tags"]
+        if platform in ("leetcode", "mix") and not lc_difficulties:
+            needed_lc = lc_count if platform == "mix" and lc_count > 0 else problem_count
+            lc_difficulties = defaults["lc_difficulties"][:needed_lc]
+        if no_time_limit:
+            duration_minutes = 0
+        elif duration_minutes is None:
+            duration_minutes = defaults["duration_minutes"]
+        max_players = 1
+        is_public = False
+        is_rated = False
+    else:
+        if duration_minutes is None:
+            duration_minutes = 30
 
     (
         cf_count,
@@ -284,6 +321,7 @@ def create_room(
         cf_min_year=cf_min_year,
         lc_difficulties=lc_difficulties,
         duration_minutes=duration_minutes,
+        no_time_limit=no_time_limit,
     )
 
     invited_user: User | None = None
@@ -308,8 +346,8 @@ def create_room(
         code=generate_room_code(db),
         host_id=host.id,
         mode=mode,
-        max_players=2 if mode == "DUEL" else max_players,
-        is_public=False if invited_user else is_public,
+        max_players=1 if mode == "SOLO" else (2 if mode == "DUEL" else max_players),
+        is_public=False if (invited_user or mode == "SOLO") else is_public,
         platform=platform,
         problem_count=problem_count,
         cf_count=cf_count,
@@ -319,10 +357,11 @@ def create_room(
         cf_increasing_difficulty=cf_increasing_difficulty,
         cf_min_year=cf_min_year,
         lc_difficulties_json=json.dumps(lc_difficulties),
-        include_tags_json=json.dumps([t.strip().lower() for t in include_tags if t.strip()]),
+        include_tags_json=json.dumps([t.strip().lower() for t in resolved_include_tags if t.strip()]),
         exclude_tags_json=json.dumps([t.strip().lower() for t in exclude_tags if t.strip()]),
         duration_minutes=duration_minutes,
-        is_rated=is_rated,
+        no_time_limit=no_time_limit,
+        is_rated=False if mode == "SOLO" else is_rated,
         status="WAITING",
         invited_user_id=invited_user.id if invited_user else None,
         invite_expires_at=(now + timedelta(minutes=INVITE_EXPIRY_MINUTES)) if invited_user else None,
@@ -348,6 +387,16 @@ def create_room(
 
     db.commit()
     db.refresh(room)
+
+    # For SOLO practice, select problems right away so player can review/re-roll before starting timer.
+    if mode == "SOLO":
+        try:
+            _select_problems_and_enter_ready_check(db, room)
+        except Exception:
+            db.delete(room)
+            db.commit()
+            raise
+
     return room
 
 
@@ -528,20 +577,32 @@ def _matches_tags(tags_list: list[str], include_tags: list[str], exclude_tags: l
     return True
 
 
-def _pick_cf_for_players(db: Session, room: Room, players: list[User], include_tags: list[str], exclude_tags: list[str]) -> list[dict]:
-    """Select CF problems unsolved and unattempted by ANY player in the room."""
+def _pick_cf_for_players(
+    db: Session,
+    room: Room,
+    players: list[User],
+    include_tags: list[str],
+    exclude_tags: list[str],
+    count_override: int | None = None,
+    already_picked_cf: set[tuple[int, str]] | None = None,
+    rating_bounds_override: tuple[int, int] | None = None,
+) -> list[dict]:
+    """Select CF problems unsolved and unattempted by ANY player in the room (main problemset only)."""
     try:
         codeforces_service.ensure_cf_problemset_cached(db)
-        excluded: set[tuple[int, str]] = set()
+        excluded: set[tuple[int, str]] = set(already_picked_cf or set())
         for u in players:
             solved, attempted = codeforces_service.get_cf_solved_and_attempted(u.cf_handle)
             excluded |= solved | attempted
     except CodeforcesAPIError as exc:
         raise RoomEngineError(f"Could not fetch Codeforces history: {exc}") from exc
 
+    min_r_filter, max_r_filter = rating_bounds_override or (room.cf_min_rating, room.cf_max_rating)
+    needed_count = count_override if count_override is not None else room.cf_count
+
     query = db.query(CodeforcesProblem).filter(
-        CodeforcesProblem.rating >= room.cf_min_rating,
-        CodeforcesProblem.rating <= room.cf_max_rating,
+        CodeforcesProblem.rating >= min_r_filter,
+        CodeforcesProblem.rating <= max_r_filter,
     )
     if room.cf_min_year is not None:
         query = query.filter(CodeforcesProblem.contest_year.isnot(None), CodeforcesProblem.contest_year > room.cf_min_year)
@@ -555,18 +616,18 @@ def _pick_cf_for_players(db: Session, room: Room, players: list[User], include_t
             continue
         candidates.append(p)
 
-    if len(candidates) < room.cf_count:
+    if len(candidates) < needed_count:
         raise RoomEngineError(
-            f"Only {len(candidates)} matching unsolved Codeforces problem(s) found for all players, need {room.cf_count}. "
+            f"Only {len(candidates)} matching unsolved Codeforces problem(s) found for all players, need {needed_count}. "
             "Try widening the rating range or removing tags."
         )
 
-    if room.cf_increasing_difficulty and room.cf_count > 1:
-        min_r = room.cf_min_rating or 800
-        max_r = room.cf_max_rating or 3500
-        picked = codeforces_service.pick_cf_increasing_spread(candidates, room.cf_count, min_r, max_r)
+    if room.cf_increasing_difficulty and needed_count > 1:
+        min_r = min_r_filter or 800
+        max_r = max_r_filter or 3500
+        picked = codeforces_service.pick_cf_increasing_spread(candidates, needed_count, min_r, max_r)
     else:
-        picked = random.sample(candidates, room.cf_count)
+        picked = random.sample(candidates, needed_count)
 
     return [
         {
@@ -627,20 +688,8 @@ def _pick_lc_for_players(
     ]
 
 
-def start_room_ready_check(db: Session, room: Room, actor: User | None = None) -> Room:
-    """Select common unsolved problems for all players in the room and enter READY_CHECK."""
-    expire_stale_rooms(db)
-    db.refresh(room)
-
-    if actor is not None and room.host_id != actor.id:
-        raise RoomEngineError("Only the host can start the room.")
-    if room.status != "WAITING":
-        raise RoomEngineError(f"Room cannot be started from status {room.status}.")
-
-    min_needed = 2 if room.mode in ("DUEL", "QUICK_MATCH") else 3
-    if len(room.players) < min_needed:
-        raise RoomEngineError(f"{room.mode.title()} requires at least {min_needed} players to start.")
-
+def _select_problems_and_enter_ready_check(db: Session, room: Room) -> Room:
+    """Shared problem-selection helper used when starting a multiplayer room or creating SOLO practice."""
     players = [rp.user for rp in room.players]
     for u in players:
         check_required_handles(u, room.platform)
@@ -655,7 +704,6 @@ def start_room_ready_check(db: Session, room: Room, actor: User | None = None) -
     if room.lc_count > 0:
         selected.extend(_pick_lc_for_players(db, lc_diffs, include_tags, exclude_tags, players))
 
-    # Persist problems and initialize RoomPlayerProblem grid
     db.query(RoomPlayerProblem).filter(RoomPlayerProblem.room_id == room.id).delete(synchronize_session=False)
     db.query(RoomProblem).filter(RoomProblem.room_id == room.id).delete(synchronize_session=False)
     db.flush()
@@ -686,10 +734,27 @@ def start_room_ready_check(db: Session, room: Room, actor: User | None = None) -
         rp.is_ready = False
 
     room.status = "READY_CHECK"
-    room.ready_deadline = utcnow() + timedelta(minutes=READY_CHECK_MINUTES)
+    room.ready_deadline = None if room.mode == "SOLO" else (utcnow() + timedelta(minutes=READY_CHECK_MINUTES))
     db.commit()
     db.refresh(room)
     return room
+
+
+def start_room_ready_check(db: Session, room: Room, actor: User | None = None) -> Room:
+    """Select common unsolved problems for all players in the room and enter READY_CHECK."""
+    expire_stale_rooms(db)
+    db.refresh(room)
+
+    if actor is not None and room.host_id != actor.id:
+        raise RoomEngineError("Only the host can start the room.")
+    if room.status != "WAITING":
+        raise RoomEngineError(f"Room cannot be started from status {room.status}.")
+
+    min_needed = 1 if room.mode == "SOLO" else (2 if room.mode in ("DUEL", "QUICK_MATCH") else 3)
+    if len(room.players) < min_needed:
+        raise RoomEngineError(f"{room.mode.title()} requires at least {min_needed} players to start.")
+
+    return _select_problems_and_enter_ready_check(db, room)
 
 
 def mark_player_ready(db: Session, room: Room, user: User) -> Room:
@@ -708,7 +773,7 @@ def mark_player_ready(db: Session, room: Room, user: User) -> Room:
         now = utcnow()
         room.status = "LIVE"
         room.start_time = now
-        room.end_time = now + timedelta(minutes=room.duration_minutes)
+        room.end_time = None if room.no_time_limit else (now + timedelta(minutes=room.duration_minutes))
 
     db.commit()
     db.refresh(room)
@@ -716,37 +781,55 @@ def mark_player_ready(db: Session, room: Room, user: User) -> Room:
 
 
 def reroll_room_leetcode_problem(db: Session, room: Room, user: User, room_problem_id: int) -> Room:
-    """Re-roll a LeetCode problem during READY_CHECK (max 2 per player; resets ready flags)."""
+    """Re-roll a problem before starting (SOLO: max 3 for CF & LC; multiplayer: max 2 for LC only)."""
     expire_stale_rooms(db)
     db.refresh(room)
 
     if room.status != "READY_CHECK":
-        raise RoomEngineError("Problems can only be re-rolled during Ready Check.")
+        raise RoomEngineError("Problems can only be re-rolled before starting.")
     rp = next((p for p in room.players if p.user_id == user.id), None)
     if not rp:
         raise RoomEngineError("Only joined players can re-roll problems.")
-    if rp.rerolls_used >= MAX_REROLLS_PER_PLAYER:
-        raise RoomEngineError("You have used all 2 LeetCode re-rolls for this game.")
+
+    max_rerolls = SOLO_MAX_REROLLS if room.mode == "SOLO" else MAX_REROLLS_PER_PLAYER
+    if rp.rerolls_used >= max_rerolls:
+        raise RoomEngineError(f"You have used all {max_rerolls} re-rolls for this session.")
 
     prob = db.query(RoomProblem).filter(RoomProblem.id == room_problem_id, RoomProblem.room_id == room.id).first()
     if not prob:
         raise RoomEngineError("Problem not found in this room.")
-    if prob.platform != "leetcode":
-        raise RoomEngineError("Only LeetCode problems can be re-rolled.")
+    if room.mode != "SOLO" and prob.platform != "leetcode":
+        raise RoomEngineError("Only LeetCode problems can be re-rolled in multiplayer games.")
 
     players = [p.user for p in room.players]
     include_tags = json.loads(room.include_tags_json or "[]")
     exclude_tags = json.loads(room.exclude_tags_json or "[]")
-    existing_lc_slugs = {p.problem_key for p in room.problems if p.platform == "leetcode"}
 
-    replacement = _pick_lc_for_players(
-        db,
-        [prob.difficulty_label],
-        include_tags,
-        exclude_tags,
-        players,
-        already_picked_slugs=existing_lc_slugs,
-    )[0]
+    if prob.platform == "codeforces":
+        existing_cf_keys = {
+            (int(p.problem_key.split(":", 1)[0]), p.problem_key.split(":", 1)[1])
+            for p in room.problems
+            if p.platform == "codeforces" and ":" in p.problem_key
+        }
+        replacement = _pick_cf_for_players(
+            db,
+            room,
+            players,
+            include_tags,
+            exclude_tags,
+            count_override=1,
+            already_picked_cf=existing_cf_keys,
+        )[0]
+    else:
+        existing_lc_slugs = {p.problem_key for p in room.problems if p.platform == "leetcode"}
+        replacement = _pick_lc_for_players(
+            db,
+            [prob.difficulty_label],
+            include_tags,
+            exclude_tags,
+            players,
+            already_picked_slugs=existing_lc_slugs,
+        )[0]
 
     prob.problem_key = replacement["problem_key"]
     prob.title = replacement["title"]
@@ -846,12 +929,25 @@ def _compute_rankings_and_elo(db: Session, room: Room) -> None:
 
 
 def finalize_room(db: Session, room: Room) -> None:
-    """Finish a LIVE room, compute rankings & Elo, notify players, and evaluate badges."""
+    """Finish a LIVE room, compute rankings & Elo (or Solo Practice PBs & upsolve list), and evaluate badges."""
     if room.status == "FINISHED":
         return
 
     room.status = "FINISHED"
     room.completed_at = utcnow()
+
+    if room.mode == "SOLO":
+        # Solo practice is unrated: never alter Elo, duel W/L/D, or duel streaks.
+        for rp in room.players:
+            rp.final_rank = 1
+            practice_service.record_solo_outcomes(db, room, rp)
+        db.commit()
+        db.refresh(room)
+        from app.services import badges_service
+        for rp in room.players:
+            badges_service.evaluate_badges_for_user(db, rp.user, triggering_room=room)
+        return
+
     _compute_rankings_and_elo(db, room)
 
     winners = [p.user.username for p in room.players if p.final_rank == 1]
@@ -880,9 +976,12 @@ def finalize_room(db: Session, room: Room) -> None:
 
 
 def _should_end_room(room: Room, active_players: list[RoomPlayer], now) -> bool:
-    """1v1 (DUEL/QUICK_MATCH) ends immediately when any player solves all problems; BATTLE waits for all."""
+    """1v1 ends on first full solve; BATTLE waits for all; SOLO ends when all solved or time expires."""
     if room.end_time and now >= room.end_time:
         return True
+    if room.mode == "SOLO":
+        rp = active_players[0] if active_players else None
+        return rp is not None and rp.total_solved >= room.problem_count
     if len(active_players) <= 1:
         return True
     if room.mode in ("DUEL", "QUICK_MATCH"):
@@ -891,9 +990,35 @@ def _should_end_room(room: Room, active_players: list[RoomPlayer], now) -> bool:
 
 
 def create_room_rematch(db: Session, old_room: Room, requester: User) -> Room:
-    """Send a Duel Room rematch invitation to the previous 1v1 opponent with identical settings."""
+    """Send a Duel Room rematch invite OR start a fresh Solo Practice session with identical settings."""
     if old_room.status != "FINISHED":
-        raise RoomEngineError("Rematch is only available after the match is over.")
+        raise RoomEngineError("Rematch is only available after the session finishes.")
+
+    if old_room.mode == "SOLO":
+        if old_room.host_id != requester.id:
+            raise RoomEngineError("Only the session owner can practice again.")
+        return create_room(
+            db,
+            requester,
+            mode="SOLO",
+            max_players=1,
+            is_public=False,
+            platform=old_room.platform,
+            problem_count=old_room.problem_count,
+            cf_count=old_room.cf_count,
+            lc_count=old_room.lc_count,
+            cf_min_rating=old_room.cf_min_rating,
+            cf_max_rating=old_room.cf_max_rating,
+            cf_increasing_difficulty=old_room.cf_increasing_difficulty,
+            cf_min_year=old_room.cf_min_year,
+            lc_difficulties=json.loads(old_room.lc_difficulties_json or "[]"),
+            include_tags=json.loads(old_room.include_tags_json or "[]"),
+            exclude_tags=json.loads(old_room.exclude_tags_json or "[]"),
+            duration_minutes=old_room.duration_minutes,
+            no_time_limit=old_room.no_time_limit,
+            is_rated=False,
+        )
+
     if old_room.mode not in ("DUEL", "QUICK_MATCH") or len(old_room.players) != 2:
         raise RoomEngineError("Rematch is only supported for 1v1 matches.")
 
@@ -929,12 +1054,18 @@ def create_room_rematch(db: Session, old_room: Room, requester: User) -> Room:
 
 
 def give_up_room(db: Session, room: Room, user: User) -> Room:
-    """Forfeit from a LIVE room; ends immediately if <= 1 active player remains or all active players finished."""
+    """Forfeit from a LIVE multiplayer room, or finish early in Solo Practice (saving solved PBs & upsolves)."""
     if room.status != "LIVE":
-        raise RoomEngineError("You can only give up during a live game.")
+        raise RoomEngineError("You can only finish early while a session is live.")
     rp = next((p for p in room.players if p.user_id == user.id), None)
     if not rp:
-        raise RoomEngineError("Only participants can give up.")
+        raise RoomEngineError("Only participants can end this session.")
+
+    if room.mode == "SOLO":
+        rp.final_verified = True
+        finalize_room(db, room)
+        return room
+
     if rp.gave_up:
         raise RoomEngineError("You have already given up.")
 
@@ -958,7 +1089,7 @@ def _apply_submissions_to_room_players(
 ) -> None:
     """Update RoomPlayerProblem cells & player totals from CF/LC submissions using exact timestamps."""
     start_ts = _utc_epoch(room.start_time)
-    end_ts = _utc_epoch(room.end_time)
+    end_ts = _utc_epoch(room.end_time) if room.end_time else None
     cell_rows = db.query(RoomPlayerProblem).filter(RoomPlayerProblem.room_id == room.id).all()
     cell_map = {(c.room_problem_id, c.user_id): c for c in cell_rows}
 
@@ -974,7 +1105,7 @@ def _apply_submissions_to_room_players(
                 has_attempt = False
                 for sub in cf_subs[rp.user_id]:
                     ts = int(sub.get("creationTimeSeconds") or 0)
-                    if ts < start_ts or ts > end_ts:
+                    if ts < start_ts or (end_ts is not None and ts > end_ts):
                         continue
                     s_prob = sub.get("problem") or {}
                     if s_prob.get("contestId") == cid and str(s_prob.get("index")) == idx_str:
@@ -994,7 +1125,7 @@ def _apply_submissions_to_room_players(
                 earliest_ac = None
                 for item in lc_acs[rp.user_id]:
                     ts = int(item.get("timestamp") or 0)
-                    if ts < start_ts or ts > end_ts:
+                    if ts < start_ts or (end_ts is not None and ts > end_ts):
                         continue
                     if item.get("slug") == prob.problem_key:
                         if earliest_ac is None or ts < earliest_ac:
@@ -1116,7 +1247,7 @@ def refresh_single_player(db: Session, room: Room, username: str) -> tuple[Room,
     expire_stale_rooms(db)
     db.refresh(room)
 
-    if room.status not in ("LIVE", "FINALIZING") or not room.start_time or not room.end_time:
+    if room.status not in ("LIVE", "FINALIZING") or not room.start_time or (not room.end_time and not room.no_time_limit):
         raise RoomEngineError("Player refresh is only available while a match is live.")
 
     target_name = username.strip().lower()
@@ -1170,7 +1301,7 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
     if room.status == "FINALIZING":
         return _process_finalizing_room_queue(db, room)
 
-    if room.status != "LIVE" or not room.start_time or not room.end_time:
+    if room.status != "LIVE" or not room.start_time or (not room.end_time and not room.no_time_limit):
         return None
 
     now = utcnow()
@@ -1231,7 +1362,7 @@ def check_room_progress(db: Session, room: Room, force: bool = False) -> str | N
         except LeetCodeAPIError:
             fetch_error = "LeetCode temporarily unavailable"
 
-    if fetch_error is not None and now > room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
+    if fetch_error is not None and room.end_time and now > room.end_time + timedelta(minutes=POST_END_API_GRACE_MINUTES):
         room.status = "CANCELLED"
         room.cancel_reason = "Platform API unreachable 30 minutes after end time"
         db.commit()

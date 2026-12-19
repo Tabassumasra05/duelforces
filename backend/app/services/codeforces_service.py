@@ -315,16 +315,28 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
 
     # Deduplicate ALL accepted problems across problemset, Gym/mashups, and acmsguru by (contestId, index).
     solved_problems: dict[tuple, dict] = {}
+    tag_attempted_probs: dict[str, set[tuple]] = {}
+    tag_solved_probs: dict[str, set[tuple]] = {}
+    tag_failed_subs: Counter[str] = Counter()
     recent_accepted: list[dict] = []
     active_days_60d: set[str] = set()
     cutoff_60d_ts = int((utcnow() - timedelta(days=60)).timestamp())
 
     for sub in submissions:
-        if sub.get("verdict") != "OK":
-            continue
         prob = sub.get("problem") or {}
         key = _cf_problem_unique_key(prob)
         if key is None:
+            continue
+
+        verdict = sub.get("verdict")
+        for tag in prob.get("tags", []):
+            tag_attempted_probs.setdefault(tag, set()).add(key)
+            if verdict == "OK":
+                tag_solved_probs.setdefault(tag, set()).add(key)
+            elif verdict not in (None, "TESTING"):
+                tag_failed_subs[tag] += 1
+
+        if verdict != "OK":
             continue
 
         cid = prob.get("contestId")
@@ -349,6 +361,20 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
 
         if key not in solved_problems:
             solved_problems[key] = prob
+
+    # Compute weak topics from tags with >= 3 attempted problems (lowest solve rate, most fails).
+    weak_candidates = []
+    for tag, att_keys in tag_attempted_probs.items():
+        if len(att_keys) < 3:
+            continue
+        solved_cnt = len(tag_solved_probs.get(tag, set()))
+        solve_rate = solved_cnt / len(att_keys)
+        fails = tag_failed_subs.get(tag, 0)
+        # Only mark as weak when solve_rate < 1.0 or multiple failed attempts occurred.
+        if solve_rate < 1.0 or fails >= 2:
+            weak_candidates.append((solve_rate, -fails, len(att_keys), tag))
+    weak_candidates.sort()
+    weak_tags = [t for _, _, _, t in weak_candidates[:5]]
 
     rating_buckets: Counter[str] = Counter()
     tag_counter: Counter[str] = Counter()
@@ -393,12 +419,14 @@ def sync_cf_profile_cache(db: Session, user: User) -> CodeforcesProfileCache | N
     cache.rating_history_json = json.dumps(trimmed_history)
     cache.solved_by_rating_json = json.dumps(sorted_buckets)
     cache.top_tags_json = json.dumps(top_tags)
+    cache.weak_tags_json = json.dumps(weak_tags)
     cache.recent_accepted_json = json.dumps(recent_accepted)
     cache.active_days_60d_json = json.dumps(sorted(active_days_60d))
     cache.fetched_at = now
     db.commit()
     db.refresh(cache)
-    from app.services import badges_service
+    from app.services import badges_service, practice_service
+    practice_service.mark_upsolves_solved_from_cf(db, user.id, set(solved_problems.keys()))
     badges_service.evaluate_badges_for_user(db, user)
     return cache
 

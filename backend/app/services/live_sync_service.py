@@ -115,7 +115,7 @@ def poll_global_cf_recent_submissions(db: Session, force: bool = False) -> tuple
         touched_rooms: dict[int, tuple[Room, list[RoomPlayerProblem]]] = {}
 
         for room in live_rooms:
-            if not room.start_time or not room.end_time:
+            if not room.start_time or (not room.end_time and not room.no_time_limit):
                 continue
             cf_probs = [p for p in room.problems if p.platform == "codeforces"]
             if not cf_probs:
@@ -193,8 +193,8 @@ def poll_global_cf_recent_submissions(db: Session, force: bool = False) -> tuple
 
                 for room, rp, _rprob, cell in room_targets.get(lookup_key, []):
                     start_ts = _utc_epoch(room.start_time)
-                    end_ts = _utc_epoch(room.end_time)
-                    if sub_ts < start_ts or sub_ts > end_ts:
+                    end_ts = _utc_epoch(room.end_time) if room.end_time else None
+                    if sub_ts < start_ts or (end_ts is not None and sub_ts > end_ts):
                         continue
                     solve_secs = max(0, sub_ts - start_ts)
                     if verdict == "OK":

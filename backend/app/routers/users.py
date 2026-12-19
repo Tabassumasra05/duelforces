@@ -425,11 +425,11 @@ def get_full_profile(
             }
         )
 
-    # Also aggregate finished Rooms (QUICK_MATCH, DUEL, BATTLE)
+    # Also aggregate finished competitive Rooms (QUICK_MATCH, DUEL, BATTLE — exclude SOLO)
     finished_rps = (
         db.query(RoomPlayer, Room)
         .join(Room, Room.id == RoomPlayer.room_id)
-        .filter(RoomPlayer.user_id == target.id, Room.status == "FINISHED")
+        .filter(RoomPlayer.user_id == target.id, Room.status == "FINISHED", Room.mode != "SOLO")
         .order_by(Room.completed_at.desc())
         .all()
     )
@@ -520,6 +520,10 @@ def get_full_profile(
         )
     unique_badges.reverse()
 
+    from app.services import practice_service
+    practice_service.sync_upsolve_from_recent_caches(db, target)
+    practice_summary = practice_service.get_user_practice_summary(db, target)
+
     return {
         "user": to_public_user_out(target, cf_avatar_url=cf_cache.avatar_url if cf_cache else None),
         "is_own_profile": viewer.id == target.id,
@@ -545,6 +549,7 @@ def get_full_profile(
         },
         "head_to_head": h2h,
         "badges": unique_badges,
+        "practice": practice_summary,
     }
 
 

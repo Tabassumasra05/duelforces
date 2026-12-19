@@ -88,7 +88,7 @@ export default function MockDevPage() {
         <div>
           <h1 className="text-xl font-bold text-amber-300">DEV ONLY — Mock Submission Simulator</h1>
           <p className="text-xs text-amber-200/80">
-            Test Quick Match, Duel Rooms, and Battle Rooms offline. Queue size: {state.queue.length}.
+            Test Quick Match, Duel Rooms, Battle Rooms, and Solo Practice offline. Queue size: {state.queue.length}.
           </p>
         </div>
         <button
@@ -106,7 +106,7 @@ export default function MockDevPage() {
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
         <h2 className="text-lg font-semibold text-white">Active Rooms ({state.rooms.length})</h2>
         {state.rooms.length === 0 ? (
-          <p className="text-xs text-slate-400">No active rooms right now. Start a Quick Match, Duel Room, or Battle Room in Arena.</p>
+          <p className="text-xs text-slate-400">No active rooms right now. Start a Quick Match, Duel Room, Battle Room, or Solo Practice in Arena.</p>
         ) : (
           <div className="space-y-4">
             {state.rooms.map((r) => (

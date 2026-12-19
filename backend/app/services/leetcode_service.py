@@ -298,7 +298,9 @@ def sync_lc_profile_cache(db: Session, user: User) -> LeetCodeProfileCache | Non
     cache.fetched_at = now
     db.commit()
     db.refresh(cache)
-    from app.services import badges_service
+    from app.services import badges_service, practice_service
+    recent_slugs = {item["slug"] for item in bundle["recent_accepted"] if item.get("slug")}
+    practice_service.mark_upsolves_solved_from_lc(db, user.id, recent_slugs)
     badges_service.evaluate_badges_for_user(db, user)
     return cache
 
